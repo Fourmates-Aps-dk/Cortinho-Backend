@@ -28,6 +28,7 @@ export const createCardSchema = z.object({
   condition:         z.enum(["raw","poor","fair","good","very_good","excellent","near_mint","mint","gem_mint"]).optional(),
   purchasePrice:     z.number().min(0).optional(),
   targetPrice:       z.number().min(0).nullable().optional(),
+  justtcgCardId:     z.string().max(64).nullable().optional(),
   currentValue:      z.number().min(0).optional(),
   purchaseDate:      z.string().optional(),       // YYYY-MM-DD
   acquisitionMethod: z.enum(["bought","pulled","trade","gift","other"]).optional(),

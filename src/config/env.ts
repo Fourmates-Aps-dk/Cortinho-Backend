@@ -27,6 +27,7 @@ const envSchema = z.object({
 
   // Secrets
   PRICECHARTING_TOKEN: z.string().optional(),
+  JUSTTCG_API_KEY:     z.string().optional(),  // TCG prices (raw + graded); free tier is non-commercial evaluation only
   PSA_API_TOKEN:       z.string().optional(),
   PARSE_API_KEY:       z.string().optional(),
   // Web Push (VAPID). Generate once: npx web-push generate-vapid-keys. Unset = in-app notifications only.

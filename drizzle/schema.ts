@@ -111,7 +111,8 @@ export const cards = pgTable(
     purchasePrice:     numeric("purchase_price",   { precision: 12, scale: 2 }),
     currentValue:      numeric("current_value",    { precision: 12, scale: 2 }),
     targetPrice:       numeric("target_price",     { precision: 12, scale: 2 }), // wishlist alert threshold
-    targetAlertedAt:   timestamp("target_alerted_at", { withTimezone: true }),   // emailed for current target
+    targetAlertedAt:   timestamp("target_alerted_at", { withTimezone: true }),   // alerted for current target
+    justtcgCardId:     varchar("justtcg_card_id", { length: 64 }),                // JustTCG v2 card id (TCG pricing)
     purchaseDate:      date("purchase_date"),
     acquisitionMethod: varchar("acquisition_method", { length: 16 }),
     priceSource:       varchar("price_source", { length: 256 }),

@@ -14,6 +14,7 @@ import ebayRouter         from "./ebay.js";
 import psaRouter          from "./psa.js";
 import cgcRouter          from "./cgc.js";
 import notificationsRouter from "./notifications.js";
+import justTcgRouter       from "./justtcg.js";
 
 const v1 = Router();
 
@@ -34,6 +35,7 @@ v1.use("/sealed",       sealedRouter);
 v1.use("/scan",         scanRouter);
 v1.use("/import",       importRouter);
 v1.use("/notifications", notificationsRouter);
+v1.use("/justtcg",       justTcgRouter);
 v1.use("/upload",       uploadRouter);
 v1.use("/prices",       pricesRouter);
 v1.use("/ebay",         ebayRouter);
