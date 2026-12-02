@@ -53,8 +53,13 @@ export async function searchCards(q: string, number?: string): Promise<JtCandida
 }
 
 export async function getCard(id: string): Promise<JtCard> {
-  return cached(`justtcg:card:${id}`, 6 * 3600, async () =>
-    unwrap<JtCard>(await jtGet(`/cards/${encodeURIComponent(id)}`, { graded: "include" })));
+  return cached(`justtcg:card:${id}`, 6 * 3600, async () => {
+    // v2 returns `data` as a one-element array even for a single id
+    const d = unwrap<JtCard | JtCard[]>(await jtGet(`/cards/${encodeURIComponent(id)}`, { graded: "include" }));
+    const card = Array.isArray(d) ? d[0] : d;
+    if (!card) throw new JustTcgError(404, "JustTCG card not found");
+    return card;
+  });
 }
 
 // ── Pick the variant that matches our card ────────────────────
