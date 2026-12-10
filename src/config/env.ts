@@ -25,6 +25,13 @@ const envSchema = z.object({
   // Redis (optional — falls back to in-process memory store)
   REDIS_URL: z.string().optional(),
 
+  // Cloudflare R2 (card image uploads). All five required for uploads; unset = /upload/presigned returns 503 "not configured"
+  R2_ENDPOINT:         z.string().url().refine((u) => new URL(u).pathname === "/", "must not include the bucket name/path").optional(),  // https://<account>.r2.cloudflarestorage.com
+  R2_ACCESS_KEY:       z.string().min(1).optional(),
+  R2_SECRET_KEY:       z.string().min(1).optional(),
+  R2_BUCKET_NAME:      z.string().min(1).optional(),
+  R2_PUBLIC_URL:       z.string().url().optional(),  // public bucket / custom domain base URL
+
   // Secrets
   PRICECHARTING_TOKEN: z.string().optional(),
   JUSTTCG_API_KEY:     z.string().optional(),  // TCG prices (raw + graded); free tier is non-commercial evaluation only

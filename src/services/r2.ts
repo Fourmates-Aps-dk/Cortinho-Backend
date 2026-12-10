@@ -4,15 +4,18 @@
 import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { logger } from "../logger/index.js";
+import { env } from "../config/env.js";
 
-const client = new S3Client({
-  region: "auto",
-  endpoint: process.env.R2_ENDPOINT,
-  credentials: {
-    accessKeyId: process.env.R2_ACCESS_KEY!,
-    secretAccessKey: process.env.R2_SECRET_KEY!,
-  },
-});
+const { R2_ENDPOINT, R2_ACCESS_KEY, R2_SECRET_KEY, R2_BUCKET_NAME, R2_PUBLIC_URL } = env;
+
+const client =
+  R2_ENDPOINT && R2_ACCESS_KEY && R2_SECRET_KEY
+    ? new S3Client({
+        region: "auto",
+        endpoint: R2_ENDPOINT,
+        credentials: { accessKeyId: R2_ACCESS_KEY, secretAccessKey: R2_SECRET_KEY },
+      })
+    : null;
 
 export interface PresignedUrlResult {
   uploadUrl: string;
@@ -29,13 +32,17 @@ export async function getPresignedUploadUrl(
   filename: string,
   contentType: string
 ): Promise<PresignedUrlResult> {
+  if (!client || !R2_BUCKET_NAME || !R2_PUBLIC_URL) {
+    throw new Error("Image upload not configured on this server (set R2_ENDPOINT, R2_ACCESS_KEY, R2_SECRET_KEY, R2_BUCKET_NAME, R2_PUBLIC_URL)");
+  }
+
   // Path: cards/{userId}/{timestamp}-{filename}
   const timestamp = Date.now();
   const key = `cards/${userId}/${timestamp}-${filename.replace(/[^a-z0-9.-]/gi, "_")}`;
 
   try {
     const command = new PutObjectCommand({
-      Bucket: process.env.R2_BUCKET_NAME!,
+      Bucket: R2_BUCKET_NAME,
       Key: key,
       ContentType: contentType,
     });
@@ -43,7 +50,7 @@ export async function getPresignedUploadUrl(
     const uploadUrl = await getSignedUrl(client, command, { expiresIn: 3600 }); // 1 hour
 
     // Public file URL via Cloudflare public development URL
-    const fileUrl = `${process.env.R2_PUBLIC_URL}/${key}`;
+    const fileUrl = `${R2_PUBLIC_URL}/${key}`;
 
     logger.info({ userId, key, contentType }, "Presigned upload URL generated");
 
