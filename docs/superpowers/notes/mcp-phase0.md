@@ -82,3 +82,15 @@ next token refresh.
 
 **Decided (user, 2026-12-11): option A.** A revoked grant stays blocked (403, no auth challenge) until the user
 chooses "Allow again" in Connected apps; that restores the earlier permissions. Implemented in Task 16; spec §7.3 updated.
+
+## Final checks (Task 18)
+
+Date: 2026-12-11
+
+- Backend `pnpm test`: 33 pass, 0 fail.
+- Backend `pnpm test:int`: 159 pass, 0 fail.
+- Backend `npx tsc --noEmit`: clean.
+- Frontend `pnpm run lint`: 0 errors, 1 warning (existing `<img>` in `components/CardImageZoom.tsx`).
+- Frontend `pnpm run build`: succeeded.
+
+End-to-end with real clients: pending (controller)
