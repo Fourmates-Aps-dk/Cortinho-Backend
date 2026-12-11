@@ -10,6 +10,7 @@ import { z } from "zod";
 import { env } from "../config/env.js";
 import { logger } from "../logger/index.js";
 import { auditFinish, auditRecord, auditStart, type AuditResult } from "./audit.js";
+import { checkCallLimits } from "./limits.js";
 import { missingPermissions, type Grant } from "./grants.js";
 import type { Permission } from "./types.js";
 
@@ -108,11 +109,6 @@ export function findTool(name: string): ToolDef {
   return t;
 }
 
-// Task 5: real per-connection/per-user/concurrency limits replace this stub.
-async function checkCallLimits(_ctx: McpContext, _tool: ToolDef): Promise<{ ok: true } | { ok: false; message: string }> {
-  return { ok: true };
-}
-
 const label = (p: Permission) => p[0].toUpperCase() + p.slice(1);
 const errorCodeOf = (r: ToolResult) => (r.structuredContent?.error as { code?: string } | undefined)?.code;
 
@@ -134,14 +130,16 @@ export async function runTool(tool: ToolDef, ctx: McpContext, rawArgs: unknown):
   // with its raw message, and once auditStart succeeded auditFinish always runs.
   let auditId: number | undefined;
   let timer: NodeJS.Timeout | undefined;
+  let release: (() => void) | undefined;
   let result: ToolResult;
   let audit: AuditResult;
   try {
-    const limit = await checkCallLimits(ctx, tool);
+    const limit = await checkCallLimits(ctx);
     if (!limit.ok) {
       auditRecord(ctx, tool.name, permissions, { outcome: "rate_limited", errorCode: "rate_limited", durationMs: elapsed() });
-      return toolError(limit.message, "rate_limited");
+      return toolError(`Too many requests from this app. Try again in ${limit.retryAfterSec}s.`, "rate_limited");
     }
+    release = limit.release;
 
     if (isWriteLevel(tool.policy)) {
       try {
@@ -194,6 +192,7 @@ export async function runTool(tool: ToolDef, ctx: McpContext, rawArgs: unknown):
     }
   } finally {
     clearTimeout(timer);
+    release?.();
   }
 
   if (auditId === undefined) {

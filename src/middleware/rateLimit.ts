@@ -1,14 +1,49 @@
-import rateLimit, { ipKeyGenerator, type Options } from "express-rate-limit";
+import rateLimit, { ipKeyGenerator, MemoryStore, type Options, type Store } from "express-rate-limit";
 import { RedisStore, type RedisReply } from "rate-limit-redis";
 import { redis, KEY_PREFIX } from "../cache/redis.js";
 import { env } from "../config/env.js";
 import { ErrorCode } from "../types/api.js";
 
-// Counters live in Redis when configured, so limits hold across instances and restarts
-const limit = (name: string, opts: Partial<Options>) => rateLimit({
-  ...opts,
-  ...(redis && { store: new RedisStore({ prefix: `${KEY_PREFIX}rl:${name}:`, sendCommand: (cmd: string, ...args: string[]) => redis!.call(cmd, ...args) as Promise<RedisReply> }) }),
-});
+// Counters live in Redis when configured, so limits hold across instances and restarts.
+// One store per name: the express limiter and consumeLimit() (MCP) use the same instance, so they share a counter
+// in Redis (prefix rl:<name>:) and in the in-process fallback alike.
+const stores = new Map<string, Store>();
+const storeFor = (name: string): Store => {
+  let s = stores.get(name);
+  if (!s) {
+    s = redis
+      ? new RedisStore({ prefix: `${KEY_PREFIX}rl:${name}:`, sendCommand: (cmd: string, ...args: string[]) => redis!.call(cmd, ...args) as Promise<RedisReply> })
+      : new MemoryStore();
+    stores.set(name, s);
+  }
+  return s;
+};
+const limit = (name: string, opts: Partial<Options>) => rateLimit({ ...opts, store: storeFor(name) });
+
+// Tests flip this so MCP limits are enforced even though NODE_ENV=test normally skips them. Reset it after use.
+let enforceInTest = false;
+export const __setEnforceLimitsInTest = (v: boolean): void => { enforceInTest = v; };
+export const limitsEnforced = (): boolean => env.NODE_ENV !== "test" || enforceInTest;
+
+const initialised = new Set<string>();
+/**
+ * Counts one hit for `key` against the named limiter without Express (MCP tool calls). For a name that also has a web
+ * limiter ("api", "ai", "psa", "cgc") this is the same counter, so MCP cannot exceed what the web allows.
+ * The window is fixed by whoever created the store first, so pass the same windowMs the web limiter uses.
+ */
+export async function consumeLimit(
+  name: string, key: string, max: number, windowMs: number, opts: { enforceInTest?: boolean } = {},
+): Promise<{ ok: boolean; retryAfterSec: number }> {
+  if (env.NODE_ENV === "test" && !opts.enforceInTest && !enforceInTest) return { ok: true, retryAfterSec: 0 };
+  const store = storeFor(name);
+  if (!initialised.has(name)) {
+    initialised.add(name);
+    store.init?.({ windowMs } as Options); // re-init of a store the web limiter already set up is harmless
+  }
+  const { totalHits, resetTime } = await store.increment(key);
+  if (totalHits <= max) return { ok: true, retryAfterSec: 0 };
+  return { ok: false, retryAfterSec: Math.max(1, Math.ceil(((resetTime?.getTime() ?? Date.now() + windowMs) - Date.now()) / 1000)) };
+}
 
 // ── Shared error formatter ────────────────────────────────────
 const handler = (req: any, res: any) => {
@@ -111,4 +146,17 @@ export const compsDailyLimiter = limit("compsDaily", {
     ts: new Date().toISOString(),
   }),
   skip:             () => env.NODE_ENV === "test",
+});
+
+// ── MCP pre-auth limiter ──────────────────────────────────────
+// Per IP, before token verification on /mcp and the discovery routes: every bad token can force a JWKS refetch and
+// the authorization-server metadata route proxies Clerk. Same ceiling as the general API limiter.
+export const mcpPreauthLimiter = limit("mcpPreauth", {
+  windowMs:         env.RATE_LIMIT_WINDOW_MS,
+  max:              () => env.RATE_LIMIT_MAX,
+  standardHeaders:  "draft-7",
+  legacyHeaders:    false,
+  keyGenerator:     (req) => ipKeyGenerator(req.ip || '0.0.0.0'),
+  handler,
+  skip:             () => !limitsEnforced(),
 });

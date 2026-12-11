@@ -9,6 +9,7 @@ import {
 } from "@clerk/mcp-tools/express";
 import { env } from "../config/env.js";
 import { logger } from "../logger/index.js";
+import { mcpPreauthLimiter } from "../middleware/rateLimit.js";
 import { resolveDbUser } from "../services/userService.js";
 import { ErrorCode } from "../types/api.js";
 import { sendError } from "../utils/response.js";
@@ -51,10 +52,10 @@ export function mcpRouter(opts: { verifier: McpTokenVerifier; handle: McpHandler
 
   // Discovery. resourceUrl is passed explicitly so the metadata never depends on Host / X-Forwarded-*.
   // Handlers are built per request because they read the resource URL, and the kill switch, from live env.
-  router.all("/.well-known/oauth-protected-resource/mcp", killSwitch, (req, res) =>
+  router.all("/.well-known/oauth-protected-resource/mcp", killSwitch, mcpPreauthLimiter, (req, res) =>
     protectedResourceMetadataHandler({ resourceUrl: env.MCP_RESOURCE_URL! })(req, res),
   );
-  router.all("/.well-known/oauth-authorization-server", killSwitch, (req, res, next) =>
+  router.all("/.well-known/oauth-authorization-server", killSwitch, mcpPreauthLimiter, (req, res, next) =>
     authorizationServerMetadataHandler()(req, res).catch(next),
   );
 
@@ -63,6 +64,7 @@ export function mcpRouter(opts: { verifier: McpTokenVerifier; handle: McpHandler
     killSwitch,
     secure,
     originCheck,
+    mcpPreauthLimiter,
     (req, res, next) => (req.method === "OPTIONS" ? void res.sendStatus(204) : next()),
     express.json({ limit: "256kb" }),
     async (req, res) => {
