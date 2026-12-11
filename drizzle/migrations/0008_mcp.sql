@@ -9,11 +9,15 @@ CREATE TABLE IF NOT EXISTS "mcp_grants" (
   "permissions"             text[] NOT NULL,
   "status"                  varchar NOT NULL,
   "revoked_at"              timestamp with time zone,
+  "tokens_valid_after"      timestamp with time zone,
   "created_at"              timestamp with time zone NOT NULL DEFAULT now(),
   "updated_at"              timestamp with time zone NOT NULL DEFAULT now(),
   "last_used_at"            timestamp with time zone,
   CONSTRAINT "mcp_grants_user_client_key" UNIQUE ("user_id", "client_id")
 );
+
+-- Tokens issued at or before this are never valid again, even after a reconnect (set on revoke, never cleared).
+ALTER TABLE "mcp_grants" ADD COLUMN IF NOT EXISTS "tokens_valid_after" timestamp with time zone;
 
 DO $$ BEGIN
   ALTER TABLE "mcp_grants" ADD CONSTRAINT "mcp_grants_permissions_check" CHECK ("permissions" <@ ARRAY['read','write','delete','lookups']);

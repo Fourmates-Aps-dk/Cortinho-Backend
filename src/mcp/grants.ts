@@ -21,6 +21,7 @@ export type Grant = {
   permissions: Permission[];
   status: "active" | "revoked";
   revokedAt: Date | null;
+  tokensValidAfter: Date | null;
   createdAt: Date;
   lastUsedAt: Date | null;
 };
@@ -37,13 +38,14 @@ const toGrant = (r: Row): Grant => ({
   permissions: r.permissions as Permission[],
   status: r.status as Grant["status"],
   revokedAt: r.revokedAt,
+  tokensValidAfter: r.tokensValidAfter,
   createdAt: r.createdAt,
   lastUsedAt: r.lastUsedAt,
 });
 
-/** The name is client-controlled: strip control characters, trim, cap at 100 chars. */
+/** The name is client-controlled: strip control/format chars (bidi overrides, zero-width), cap at 100 code points, trim. */
 const cleanName = (s: string | null): string | null =>
-  s?.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim().slice(0, 100) || null;
+  Array.from(s?.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, "") ?? "").slice(0, 100).join("").trim() || null;
 
 const findGrant = async (userId: number, clientId: string) =>
   (await db.select().from(mcpGrants).where(and(eq(mcpGrants.userId, userId), eq(mcpGrants.clientId, clientId))).limit(1))[0];
@@ -60,7 +62,7 @@ async function tell(userId: number, type: "mcp_connected" | "mcp_reconnected", g
       url: "/dashboard/settings#connected-apps",
     });
   } catch (err) {
-    logger.warn({ err, userId, type }, "mcp grant notification failed");
+    logger.error({ err, userId, type }, "mcp grant notification failed");
   }
 }
 
@@ -95,17 +97,22 @@ export async function resolveGrant(
 
   if (row.status === "revoked") {
     // Only a token issued strictly after the revoke may reactivate; keeps the permissions the grant had.
+    // tokens_valid_after stays set, so tokens from before the revoke are still rejected below.
     const [revived] = await db
       .update(mcpGrants)
       .set({ status: "active", revokedAt: null, updatedAt: new Date() })
-      .where(and(eq(mcpGrants.id, row.id), eq(mcpGrants.status, "revoked"), lt(mcpGrants.revokedAt, token.issuedAt)))
+      .where(and(eq(mcpGrants.id, row.id), eq(mcpGrants.status, "revoked"), lt(mcpGrants.tokensValidAfter, token.issuedAt)))
       .returning();
     if (revived) {
       await tell(dbUserId, "mcp_reconnected", revived);
       return toGrant(revived);
     }
     row = (await findGrant(dbUserId, token.clientId))!; // someone else may have reactivated it
-    if (row.status === "revoked") throw new McpAuthError("This connection was signed out in Cortinho.", "revoked");
+  }
+
+  // Every path: a token issued before the last revoke stays dead, even once the grant is active again.
+  if (row.status === "revoked" || (row.tokensValidAfter && token.issuedAt <= row.tokensValidAfter)) {
+    throw new McpAuthError("This connection was signed out in Cortinho.", "revoked");
   }
 
   // Bump last_used_at at most once a minute, in one statement.
@@ -147,7 +154,7 @@ export async function updateGrantPermissions(
 export async function revokeGrant(dbUserId: number, grantId: number): Promise<boolean> {
   const rows = await db
     .update(mcpGrants)
-    .set({ status: "revoked", revokedAt: sql`now()`, updatedAt: new Date() })
+    .set({ status: "revoked", revokedAt: sql`now()`, tokensValidAfter: sql`now()`, updatedAt: new Date() })
     .where(and(eq(mcpGrants.userId, dbUserId), eq(mcpGrants.id, grantId)))
     .returning({ id: mcpGrants.id });
   return rows.length > 0;

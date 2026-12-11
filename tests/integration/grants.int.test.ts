@@ -164,3 +164,54 @@ test("missingPermissions lists what the grant lacks", async () => {
   assert.deepEqual(missingPermissions(g, ["read", "delete"]), ["delete"]);
   assert.deepEqual(missingPermissions(g, ["read", "write"]), []);
 });
+
+test("pre-revoke token stays rejected after reconnect", async () => {
+  const u = await makeUser();
+  const t1 = tok(u.clerkId, new Date(Date.now() - 60_000));
+  const g = await resolveGrant(u.id, t1, info());
+  await resolveGrant(u.id, t1, info()); // T1 works while active
+  await revokeGrant(u.id, g.id);
+  const back = await resolveGrant(u.id, tok(u.clerkId, new Date(Date.now() + 5_000)), info());
+  assert.equal(back.status, "active");
+  assert.equal(back.revokedAt, null);
+  assert.ok(back.tokensValidAfter);
+  await assert.rejects(resolveGrant(u.id, t1, info()), revokedBy);
+});
+
+test("stale token cannot ride a concurrent reconnect", async () => {
+  const u = await makeUser();
+  const g = await resolveGrant(u.id, tok(u.clerkId, new Date()), info());
+  await revokeGrant(u.id, g.id);
+  const stale = tok(u.clerkId, new Date(Date.now() - 60_000));
+  const fresh = tok(u.clerkId, new Date(Date.now() + 5_000));
+  for (let i = 0; i < 5; i++) {
+    const [s, f] = await Promise.allSettled([resolveGrant(u.id, stale, info()), resolveGrant(u.id, fresh, info())]);
+    assert.equal(f.status, "fulfilled");
+    assert.ok(s.status === "rejected" && revokedBy(s.reason), "stale token rejected");
+    await revokeGrant(u.id, g.id); // go again
+  }
+});
+
+test("a failing notification does not fail the call", async () => {
+  await db.execute(sql`CREATE OR REPLACE FUNCTION test_fail_notify() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'boom'; END $$ LANGUAGE plpgsql`);
+  await db.execute(sql`CREATE TRIGGER test_fail_notify BEFORE INSERT ON notifications FOR EACH ROW EXECUTE FUNCTION test_fail_notify()`);
+  try {
+    const u = await makeUser();
+    const g = await resolveGrant(u.id, tok(u.clerkId, new Date()), info());
+    assert.equal(g.status, "active");
+    assert.equal((await notes(u.id)).length, 0);
+  } finally {
+    await db.execute(sql`DROP TRIGGER test_fail_notify ON notifications`);
+    await db.execute(sql`DROP FUNCTION test_fail_notify()`);
+  }
+});
+
+test("client name: bidi/zero-width stripped, capped at 100 code points", async () => {
+  const u = await makeUser();
+  const g = await resolveGrant(u.id, tok(u.clerkId, new Date(), "dcr-bidi"), info({ name: "  ‮gnirtS​ ok  ", verifiedDomain: null }));
+  assert.equal(g.clientName, "gnirtS ok");
+  const emoji = "😀".repeat(150);
+  const g2 = await resolveGrant(u.id, tok(u.clerkId, new Date(), "dcr-emoji"), info({ name: emoji, verifiedDomain: null }));
+  assert.equal(Array.from(g2.clientName!).length, 100);
+  assert.ok(!g2.clientName!.includes("�"));
+});

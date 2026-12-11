@@ -189,6 +189,7 @@ export const mcpGrants = pgTable(
     permissions:          text("permissions").array().notNull(),
     status:               varchar("status").notNull(),
     revokedAt:            timestamp("revoked_at",   { withTimezone: true }),
+    tokensValidAfter:     timestamp("tokens_valid_after", { withTimezone: true }), // set on revoke, never cleared: older tokens stay dead after a reconnect
     createdAt:            timestamp("created_at",   { withTimezone: true }).notNull().defaultNow(),
     updatedAt:            timestamp("updated_at",   { withTimezone: true }).notNull().defaultNow(),
     lastUsedAt:           timestamp("last_used_at", { withTimezone: true }),
