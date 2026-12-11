@@ -18,7 +18,7 @@ const timelineOut = (t: { date: string; value: number }[]) => t.map((p) => ({ da
 export const statsTools = [
   defineTool({
     name: "get_dashboard_stats",
-    description: `Dashboard overview: collection summary (counts, total value, cost, P/L), a daily portfolio value timeline for the last year and the 8 most recent cards. ${MONEY_NOTE}`,
+    description: `Dashboard overview: collection summary (counts, total value, cost, P/L), and the 8 most recent cards. For the value over time use get_portfolio_timeline. ${MONEY_NOTE}`,
     input: z.object({}),
     policy: READ,
     run: async (ctx) => {
@@ -27,7 +27,6 @@ export const statsTools = [
       return ok(
         {
           summary,
-          timeline: timelineOut(d.timeline),
           recentCards: d.recentCards.map((c) => toOutput(c, ["currentValue", "purchasePrice"])),
           currency: currencyOf(ctx),
         },

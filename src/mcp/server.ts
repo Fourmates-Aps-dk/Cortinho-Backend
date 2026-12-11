@@ -10,7 +10,7 @@ import * as Sentry from "@sentry/node";
 import { logger } from "../logger/index.js";
 import { resolveGrant } from "./grants.js";
 import type { McpHandler } from "./http.js";
-import { allTools, runTool, toolError, type McpContext } from "./registry.js";
+import { allTools, isWriteLevel, runTool, toolError, type McpContext } from "./registry.js";
 
 /**
  * tools/list and tools/call are set on the underlying Server instead of via registerTool: registerTool makes the SDK
@@ -25,8 +25,10 @@ export function buildMcpServer(ctx: McpContext): McpServer {
       description: t.description,
       inputSchema: z.toJSONSchema(t.input, { target: "draft-7", io: "input" }) as { type: "object" },
       annotations: {
-        readOnlyHint: !t.policy.permissions.some((p) => p === "write" || p === "delete"),
+        readOnlyHint: !isWriteLevel(t.policy),
         destructiveHint: t.policy.destructive,
+        idempotentHint: t.policy.idempotent ?? !isWriteLevel(t.policy),
+        openWorldHint: t.policy.openWorld ?? false,
       },
     })),
   }));

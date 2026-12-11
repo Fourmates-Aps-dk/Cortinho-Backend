@@ -72,6 +72,10 @@ test("no token is 401 with resource metadata", async () => {
     );
     const bad = await post({ authorization: "Bearer nope" });
     assert.equal(bad.status, 401);
+    assert.equal(
+      bad.headers.get("www-authenticate"),
+      'Bearer resource_metadata="https://api.example.test/.well-known/oauth-protected-resource/mcp", error="invalid_token"',
+    );
   });
 });
 

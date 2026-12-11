@@ -5,7 +5,7 @@ import { db } from "../../db.js";
 import { cards, cardEvents, gradingCompanies, mcpAuditLog, priceHistory } from "../../drizzle/schema.js";
 import { allTools, findTool, runTool, type McpContext } from "../../src/mcp/registry.js";
 import { withKeyLock } from "../../src/mcp/duplicates.js";
-import { closeDb, ctxFor, makeCard, makeUser, resetDb } from "./helpers.js";
+import { closeDb, ctxFor, makeCard, makeUser, resetDb, policyShape } from "./helpers.js";
 
 const call = (ctx: McpContext, name: string, args: unknown = {}) => runTool(findTool(name), ctx, args);
 const data = (r: Awaited<ReturnType<typeof call>>) => r.structuredContent as any;
@@ -24,9 +24,9 @@ after(closeDb);
 
 test("tool policies", () => {
   for (const n of ["create_card", "update_card", "set_card_visibility", "set_target_price", "log_card_price", "add_card_log"]) {
-    assert.deepEqual(allTools().find((t) => t.name === n)?.policy, { permissions: ["write"], destructive: false }, n);
+    assert.deepEqual(policyShape(allTools().find((t) => t.name === n)?.policy), { permissions: ["write"], destructive: false }, n);
   }
-  assert.deepEqual(allTools().find((t) => t.name === "get_card_timeline")?.policy, { permissions: ["read"], destructive: false });
+  assert.deepEqual(policyShape(allTools().find((t) => t.name === "get_card_timeline")?.policy), { permissions: ["read"], destructive: false });
 });
 
 test("create_card then get_card_timeline shows created by the client", async () => {

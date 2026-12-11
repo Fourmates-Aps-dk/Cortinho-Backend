@@ -136,22 +136,21 @@ test("slots are released after errors", async () => {
   for (const r of await runBatch([1, 2, 3, 4].map(() => again(ctx)))) assert.equal(r.isError, undefined);
 });
 
-test("21st concurrent call across users is limited and gives its user slot back", async () => {
-  const users = await Promise.all([1, 2, 3, 4, 5, 6].map(() => fresh()));
-  const [u1, u2, u3, u4, u5, u6] = users;
+test("9th concurrent call across users is limited and gives its user slot back", async () => {
+  const [u1, u2, u3] = await Promise.all([1, 2, 3].map(() => fresh()));
   started = 0;
   const open = openGate();
-  const running = [u1, u2, u3, u4, u5].flatMap((u) => [1, 2, 3, 4].map(() => runTool(findTool("test_gated"), again(u), {})));
-  await startedReaches(20);
-  const over = await runTool(findTool("test_gated"), again(u6), {});
+  const running = [u1, u2].flatMap((u) => [1, 2, 3, 4].map(() => runTool(findTool("test_gated"), again(u), {})));
+  await startedReaches(8);
+  const over = await runTool(findTool("test_gated"), again(u3), {});
   assert.equal(isLimited(over), true);
-  assert.equal(started, 20);
+  assert.equal(started, 8);
   open();
   for (const r of await Promise.all(running)) assert.equal(r.isError, undefined);
-  // Global slots are all back, and u6's refused attempt did not keep a user slot.
-  const all = await runBatch([u1, u2, u3, u4, u5].flatMap((u) => [1, 2, 3, 4].map(() => again(u))));
+  // Global slots are all back, and u3's refused attempt did not keep a user slot.
+  const all = await runBatch([u1, u2].flatMap((u) => [1, 2, 3, 4].map(() => again(u))));
   for (const r of all) assert.equal(r.isError, undefined);
-  for (const r of await runBatch([1, 2, 3, 4].map(() => again(u6)))) assert.equal(r.isError, undefined);
+  for (const r of await runBatch([1, 2, 3, 4].map(() => again(u3)))) assert.equal(r.isError, undefined);
 });
 
 test("consumeLimit reports retryAfterSec and is skipped under test unless asked", async () => {

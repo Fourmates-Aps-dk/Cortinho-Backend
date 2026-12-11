@@ -7,7 +7,7 @@ import { env, type Env } from "../../src/config/env.js";
 import { createApp } from "../../src/app.js";
 import type { CreateCardInput } from "../../src/services/cardService.js";
 import { listGrants } from "../../src/mcp/grants.js";
-import type { McpContext } from "../../src/mcp/registry.js";
+import type { McpContext, ToolPolicy } from "../../src/mcp/registry.js";
 import type { Permission } from "../../src/mcp/types.js";
 
 /** Throws unless the URL points at this machine (a missing URL is refused too). */
@@ -151,3 +151,6 @@ export const testAuthStub: NonNullable<Parameters<typeof createApp>[0]>["restAut
   req.userId = `test_${id}`;
   next();
 };
+
+/** A tool policy without its optional annotation hints, for asserting permissions and destructiveness only. */
+export const policyShape = (p?: ToolPolicy) => ({ permissions: p?.permissions, destructive: p?.destructive });

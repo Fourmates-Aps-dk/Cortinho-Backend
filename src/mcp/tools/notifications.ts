@@ -18,7 +18,7 @@ export const notificationTools = [
     name: "mark_notifications_read",
     description: "Mark the user's in-app notifications as read: the given ids (up to 200), or all unread ones when ids is omitted.",
     input: markReadSchema.extend({ ids: z.array(z.number().int().positive()).min(1).max(200).optional() }), // [] is invalid, not "all"
-    policy: { permissions: ["write"], destructive: false },
+    policy: { permissions: ["write"], destructive: false, idempotent: true },
     run: async (ctx, { ids }) => {
       await markRead(ctx.dbUserId, ids);
       return ok({ ok: true }, ids?.length ? `Marked ${ids.length} notification ids as read.` : "Marked all notifications as read.");

@@ -10,6 +10,7 @@ import { notFound } from "./cards.js";
 
 const READ = { permissions: ["read" as const], destructive: false };
 const WRITE = { permissions: ["write" as const], destructive: false };
+const SET = { ...WRITE, idempotent: true };
 const MONEY_NOTE = "Money is in USD as numbers; currency.display is the user's preferred display currency (no conversion applied).";
 
 export const transactionTools = [
@@ -99,7 +100,7 @@ export const transactionTools = [
     name: "update_transaction",
     description: `Change fields of one transaction (only the fields you pass). A new cardId must be one of the user's cards. ${MONEY_NOTE}`,
     input: updateTransactionSchema.extend({ transactionId: z.number().int().positive() }),
-    policy: WRITE,
+    policy: SET,
     run: async (ctx, { transactionId, ...patch }) => {
       const tx = await updateTransaction(ctx.dbUserId, transactionId, patch);
       if (!tx) return notFound("Transaction or card", transactionId);

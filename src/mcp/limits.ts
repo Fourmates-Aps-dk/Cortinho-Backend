@@ -5,7 +5,7 @@ import type { McpContext } from "./registry.js";
 const CONN_PER_MIN = 60;
 const USER_PER_MIN = 120;
 const USER_CONCURRENT = 4;
-const GLOBAL_CONCURRENT = 20;
+const GLOBAL_CONCURRENT = 8; // below the DB pool (postgres-js default max 10), so tool calls can't starve REST of connections
 const MINUTE = 60_000;
 
 // ponytail: in-process concurrency counters; Render runs one instance. Move to Redis INCR/DECR with TTL if we scale out.

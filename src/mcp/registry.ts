@@ -36,6 +36,10 @@ export interface McpContext {
 export interface ToolPolicy {
   permissions: Permission[];
   destructive: boolean;
+  /** Repeating the same call changes nothing more (MCP idempotentHint). Read tools are always idempotent; default false for writes. */
+  idempotent?: boolean;
+  /** Talks to external services (MCP openWorldHint). Default false. */
+  openWorld?: boolean;
 }
 
 export type ToolResult = {
@@ -105,7 +109,7 @@ export function toOutput<T extends Record<string, any>>(row: T, moneyKeys: reado
 /** Who card events are attributed to when a tool writes. */
 export const mcpActor = (ctx: McpContext): Actor => ({
   source: "mcp",
-  clientName: ctx.grant.clientName ?? ctx.grant.clientVerifiedDomain,
+  clientName: ctx.grant.clientVerifiedDomain ?? ctx.grant.clientName, // verified domain first: the name is self-reported
 });
 
 /** Prices are stored in USD; the backend never converts, it just tells the model the user's display currency. */

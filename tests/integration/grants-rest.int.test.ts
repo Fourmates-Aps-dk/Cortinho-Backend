@@ -135,7 +135,7 @@ test("restore via REST", async () => {
   await withEnv(ON, async () => {
     const stale = await mcp(u, old);
     assert.equal(stale.status, 401);
-    assert.match(stale.headers.get("www-authenticate") ?? "", /^Bearer resource_metadata=/);
+    assert.match(stale.headers.get("www-authenticate") ?? "", /^Bearer resource_metadata=.*, error="invalid_token"$/);
     assert.equal((await mcp(u, Date.now() + 5_000)).status, 200);
   });
   assert.deepEqual((await db.select().from(mcpGrants).where(eq(mcpGrants.id, g.id)))[0].permissions, ["read"]);

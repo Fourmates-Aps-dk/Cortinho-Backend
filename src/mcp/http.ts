@@ -68,15 +68,16 @@ export function mcpRouter(opts: { verifier: McpTokenVerifier; handle: McpHandler
     (req, res, next) => (req.method === "OPTIONS" ? void res.sendStatus(204) : next()),
     express.json({ limit: "256kb" }),
     async (req, res) => {
-      const challenge = () => {
-        res.set("WWW-Authenticate", `Bearer resource_metadata="${resourceMetadataUrl()}"`);
+      // RFC 6750: error="invalid_token" only when a token was presented; a missing token gets the bare challenge.
+      const challenge = (invalidToken: boolean) => {
+        res.set("WWW-Authenticate", `Bearer resource_metadata="${resourceMetadataUrl()}"${invalidToken ? ', error="invalid_token"' : ""}`);
         sendError(res, 401, ErrorCode.UNAUTHORIZED, "Invalid or missing access token", req.requestId);
       };
       let token: VerifiedToken;
       try {
         token = await opts.verifier(req.headers.authorization);
       } catch (err) {
-        if (err instanceof McpAuthError) return challenge();
+        if (err instanceof McpAuthError) return challenge(err.reason !== "missing");
         // Verifier couldn't decide (Clerk/JWKS down): the caller's token may be fine, so no 401 challenge.
         logger.error({ err, requestId: req.requestId }, "MCP token verification unavailable");
         return sendError(res, 503, ErrorCode.INTERNAL, "Authentication is temporarily unavailable", req.requestId);
@@ -95,14 +96,14 @@ export function mcpRouter(opts: { verifier: McpTokenVerifier; handle: McpHandler
       try {
         await opts.handle(req, res, token, dbUserId);
       } catch (err) {
-        // A revoked grant is a sign-out: same challenge as a bad token, so the client re-authenticates.
         if (err instanceof McpAuthError && !res.headersSent) {
-          // Disconnected in Cortinho: 403 and no challenge, so the client doesn't loop on re-authentication.
+          // Grant disconnected in Cortinho ("blocked"): 403 and no challenge, so the client doesn't loop on re-authentication.
+          // A token issued before the grant's last revoke ("revoked", grant active again): 401 challenge, so the client signs in again.
           if (err.reason === "blocked") {
             res.status(403).json({ jsonrpc: "2.0", error: { code: -32001, message: err.message }, id: null });
             return;
           }
-          return challenge();
+          return challenge(true);
         }
         throw err;
       }

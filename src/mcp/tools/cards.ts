@@ -11,7 +11,8 @@ import { currencyOf, defineTool, mcpActor, ok, toOutput, toolError } from "../re
 
 const READ = { permissions: ["read" as const], destructive: false };
 const WRITE = { permissions: ["write" as const], destructive: false };
-const DELETE = { permissions: ["delete" as const], destructive: true };
+const DELETE = { permissions: ["delete" as const], destructive: true, idempotent: true };
+const SET = { ...WRITE, idempotent: true }; // same call again leaves the same state
 const IN_HISTORY = "The change shows in the card's history.";
 const MONEY_NOTE = "Money is in USD as numbers; currency.display is the user's preferred display currency (no conversion applied).";
 const CARD_MONEY = ["purchasePrice", "currentValue", "targetPrice", "marketPrice"];
@@ -39,7 +40,7 @@ export const cardTools = [
   defineTool({
     name: "list_cards",
     description: `List the user's cards (collection, wishlist, sold...), newest first by default. Filter by status, category or a text search (name, set, player, number) or graded (true = graded slabs, false = raw); paginated (pageSize max 100). Returns { items, total, page, pageSize, currency }. ${MONEY_NOTE}`,
-    input: listCardsSchema,
+    input: listCardsSchema.extend({ graded: z.boolean().optional() }), // the service also takes "true"/"false" strings for REST query strings
     policy: READ,
     run: async (ctx, args) => {
       const r = await listCards(ctx.dbUserId, args);
@@ -107,7 +108,7 @@ export const cardTools = [
     name: "update_card",
     description: `Change fields of one card (only the fields you pass; e.g. name, status, grade, notes, currentValue). ${MONEY_NOTE} ${IN_HISTORY}`,
     input: updateCardSchema.extend({ cardId }),
-    policy: WRITE,
+    policy: SET,
     run: async (ctx, { cardId, ...patch }) => {
       const card = await updateCard(ctx.dbUserId, cardId, patch, mcpActor(ctx));
       if (!card) return notFound("Card", cardId);
@@ -118,7 +119,7 @@ export const cardTools = [
     name: "set_card_visibility",
     description: `Show or hide one card on the user's public profile (isPublic true/false). ${IN_HISTORY}`,
     input: z.object({ cardId, isPublic: z.boolean() }),
-    policy: WRITE,
+    policy: SET,
     run: async (ctx, { cardId, isPublic }) => {
       const card = await updateCard(ctx.dbUserId, cardId, { isPublic }, mcpActor(ctx));
       if (!card) return notFound("Card", cardId);
@@ -129,7 +130,7 @@ export const cardTools = [
     name: "set_target_price",
     description: `Set the wishlist alert target price of one card, or null to clear it. ${MONEY_NOTE} ${IN_HISTORY}`,
     input: z.object({ cardId, targetPrice: z.number().min(0).nullable() }),
-    policy: WRITE,
+    policy: SET,
     run: async (ctx, { cardId, targetPrice }) => {
       const card = await updateCard(ctx.dbUserId, cardId, { targetPrice }, mcpActor(ctx));
       if (!card) return notFound("Card", cardId);
@@ -142,7 +143,9 @@ export const cardTools = [
     input: z.object({ cardId, value: z.number().positive(), note: z.string().max(256).optional(), allowDuplicate: z.boolean().optional() }),
     policy: WRITE,
     serializeKey: (ctx) => `${ctx.grant.id}:log_card_price`,
-    run: async (ctx, { cardId, value, note, allowDuplicate }) => {
+    run: async (ctx, { cardId, value: raw, note, allowDuplicate }) => {
+      const value = Math.round(raw * 100) / 100; // numeric(12,2); compare and store the same value
+      if (value < 0.01) return toolError("value must be at least 0.01.", "invalid_args");
       if (!(await getCard(ctx.dbUserId, cardId))) return notFound("Card", cardId);
       if (!allowDuplicate) {
         const dup = await findRecentDuplicate(ctx, "log_card_price", async (t) => {
@@ -180,7 +183,7 @@ export const cardTools = [
     name: "bulk_update_cards",
     description: `Set status and/or isPublic on up to 50 cards at once. Returns { requested, succeeded, results: [{ id, ok } | { id, ok: false, error: "not_found" }] } in input order; each changed card gets a history entry.`,
     input: z.object({ cardIds: bulkIds, patch: bulkPatch }),
-    policy: WRITE,
+    policy: SET,
     run: async (ctx, { cardIds, patch }) => {
       const ids = [...new Set(cardIds)];
       return bulkResult(ids, await bulkUpdateCards(ctx.dbUserId, ids, patch, mcpActor(ctx)), (n, t) => `Updated ${n} of ${t} cards.`);

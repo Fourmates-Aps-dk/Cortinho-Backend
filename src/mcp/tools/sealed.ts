@@ -6,11 +6,12 @@ import {
   createSealed, createSealedSchema, getSealed, getSealedPriceHistory, listSealed, listSealedSchema, logSealedPrice, softDeleteSealed, updateSealed, updateSealedSchema,
 } from "../../services/sealedService.js";
 import { dupSummary, findRecentDuplicate, nullEq } from "../duplicates.js";
-import { currencyOf, defineTool, ok, toOutput } from "../registry.js";
+import { currencyOf, defineTool, ok, toOutput, toolError } from "../registry.js";
 import { notFound } from "./cards.js";
 
 const READ = { permissions: ["read" as const], destructive: false };
 const WRITE = { permissions: ["write" as const], destructive: false };
+const SET = { ...WRITE, idempotent: true };
 const MONEY_NOTE = "Money is in USD as numbers; currency.display is the user's preferred display currency (no conversion applied).";
 const SEALED_MONEY = ["purchasePrice", "currentValue"];
 const sealedId = z.number().int().positive();
@@ -82,7 +83,7 @@ export const sealedTools = [
     name: "update_sealed",
     description: `Change fields of one sealed product (only the fields you pass). A changed currentValue is also added to its price history. ${MONEY_NOTE}`,
     input: updateSealedSchema.extend({ sealedId }),
-    policy: WRITE,
+    policy: SET,
     run: async (ctx, { sealedId, ...patch }) => {
       const p = await updateSealed(ctx.dbUserId, sealedId, patch);
       if (!p) return notFound("Sealed product", sealedId);
@@ -96,8 +97,9 @@ export const sealedTools = [
     policy: WRITE,
     serializeKey: (ctx) => `${ctx.grant.id}:log_sealed_price`,
     run: async (ctx, { sealedId, value, note, allowDuplicate }) => {
-      if (!(await getSealed(ctx.dbUserId, sealedId))) return notFound("Sealed product", sealedId);
       const cents = Math.round(value * 100) / 100; // the column is numeric(12,2)
+      if (cents < 0.01) return toolError("value must be at least 0.01.", "invalid_args");
+      if (!(await getSealed(ctx.dbUserId, sealedId))) return notFound("Sealed product", sealedId);
       if (!allowDuplicate) {
         const dup = await findRecentDuplicate(ctx, "log_sealed_price", async (t) => {
           if (t.sealedId !== sealedId || typeof t.sealedPriceHistoryId !== "number") return null;
@@ -125,7 +127,7 @@ export const sealedTools = [
     name: "delete_sealed",
     description: `Soft-delete one sealed product: it moves to the bin and disappears from lists.`,
     input: z.object({ sealedId }),
-    policy: { permissions: ["delete" as const], destructive: true },
+    policy: { permissions: ["delete" as const], destructive: true, idempotent: true },
     run: async (ctx, { sealedId }) => {
       if (!(await softDeleteSealed(ctx.dbUserId, sealedId))) return notFound("Sealed product", sealedId);
       return ok({ sealedId, deleted: true, targetIds: { sealedId } }, `Moved sealed product ${sealedId} to the bin.`);

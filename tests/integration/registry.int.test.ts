@@ -249,7 +249,7 @@ test("end-to-end over HTTP", async () => {
       const { tools } = await client.listTools();
       const t = tools.find((x) => x.name === "test_echo");
       assert.ok(t);
-      assert.deepEqual(t.annotations, { readOnlyHint: true, destructiveHint: false });
+      assert.deepEqual(t.annotations, { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
       assert.equal(tools.find((x) => x.name === "test_write")?.annotations?.readOnlyHint, false);
       assert.equal((t.inputSchema.properties as any).n.type, "integer");
 

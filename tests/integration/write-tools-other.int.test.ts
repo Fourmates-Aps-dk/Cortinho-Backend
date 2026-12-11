@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { db } from "../../db.js";
 import { cards, cardEvents, notifications, sealedPriceHistory, sealedProducts, transactions, users } from "../../drizzle/schema.js";
 import { allTools, findTool, runTool, type McpContext } from "../../src/mcp/registry.js";
-import { closeDb, ctxFor, makeCard, makeSealed, makeUser, resetDb } from "./helpers.js";
+import { closeDb, ctxFor, makeCard, makeSealed, makeUser, resetDb, policyShape } from "./helpers.js";
 
 const call = (ctx: McpContext, name: string, args: unknown = {}) => runTool(findTool(name), ctx, args);
 const data = (r: Awaited<ReturnType<typeof call>>) => r.structuredContent as any;
@@ -18,7 +18,7 @@ after(closeDb);
 
 test("tool policies", () => {
   for (const n of ["create_sealed", "update_sealed", "log_sealed_price", "create_transaction", "update_transaction", "update_profile", "mark_notifications_read"]) {
-    assert.deepEqual(allTools().find((t) => t.name === n)?.policy, { permissions: ["write"], destructive: false }, n);
+    assert.deepEqual(policyShape(allTools().find((t) => t.name === n)?.policy), { permissions: ["write"], destructive: false }, n);
   }
 });
 

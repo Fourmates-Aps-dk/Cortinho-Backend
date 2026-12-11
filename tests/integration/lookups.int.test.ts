@@ -10,7 +10,7 @@ import { __setLookupDepsForTest } from "../../src/mcp/tools/lookups.js";
 import { CgcError } from "../../src/services/cgcService.js";
 import { JustTcgError } from "../../src/services/justTcgService.js";
 import { PsaError } from "../../src/services/psaService.js";
-import { closeDb, ctxFor, makeCard, makeUser, resetDb } from "./helpers.js";
+import { closeDb, ctxFor, makeCard, makeUser, resetDb, policyShape } from "./helpers.js";
 
 const call = (ctx: McpContext, name: string, args: unknown = {}) => runTool(findTool(name), ctx, args);
 const data = (r: Awaited<ReturnType<typeof call>>) => r.structuredContent as any;
@@ -33,9 +33,9 @@ after(async () => {
 
 test("lookup tool policies", () => {
   for (const n of ["lookup_market_price", "search_justtcg", "get_justtcg_price", "lookup_psa_cert", "lookup_cgc_cert"]) {
-    assert.deepEqual(allTools().find((t) => t.name === n)?.policy, { permissions: ["lookups"], destructive: false }, n);
+    assert.deepEqual(policyShape(allTools().find((t) => t.name === n)?.policy), { permissions: ["lookups"], destructive: false }, n);
   }
-  assert.deepEqual(allTools().find((t) => t.name === "link_card_to_justtcg")?.policy, { permissions: ["write", "lookups"], destructive: false });
+  assert.deepEqual(policyShape(allTools().find((t) => t.name === "link_card_to_justtcg")?.policy), { permissions: ["write", "lookups"], destructive: false });
 });
 
 test("PSA lookups share the web limiter", async () => {
@@ -56,7 +56,7 @@ test("CGC lookups share the web limiter", async () => {
   assert.equal(errCode(await call(ctx, "lookup_cgc_cert", { certNumber: "1234567890" })), "rate_limited");
 });
 
-test("JustTCG and eBay lookups use the ai and api web limiters", async () => {
+test("JustTCG shares the web ai limiter; eBay uses the api limiter (the web side of that one is keyed by IP, so counters differ)", async () => {
   const ai = await fresh();
   __setLookupDepsForTest({ justTcgEnabled: () => true, searchCards: never("searchCards") as any });
   for (let i = 0; i < env.AI_RATE_LIMIT_MAX; i++) await consumeLimit("ai", ai.clerkUserId, env.AI_RATE_LIMIT_MAX, env.RATE_LIMIT_WINDOW_MS);

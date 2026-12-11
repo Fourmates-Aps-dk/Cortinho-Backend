@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { db } from "../../db.js";
 import { cards, priceHistory, sealedPriceHistory, sealedProducts, transactions } from "../../drizzle/schema.js";
 import { allTools, findTool, runTool, type McpContext } from "../../src/mcp/registry.js";
-import { closeDb, ctxFor, makeCard, makeSealed, makeUser, resetDb } from "./helpers.js";
+import { closeDb, ctxFor, makeCard, makeSealed, makeUser, resetDb, policyShape } from "./helpers.js";
 
 const call = (ctx: McpContext, name: string, args: unknown = {}) => runTool(findTool(name), ctx, args);
 const data = (r: Awaited<ReturnType<typeof call>>) => r.structuredContent as any;
@@ -21,7 +21,7 @@ test("all read tools are registered, read-only and use the read permission", () 
   for (const n of names) {
     const t = allTools().find((x) => x.name === n);
     assert.ok(t, n);
-    assert.deepEqual(t.policy, { permissions: ["read"], destructive: false }, n);
+    assert.deepEqual(policyShape(t.policy), { permissions: ["read"], destructive: false }, n);
   }
 });
 

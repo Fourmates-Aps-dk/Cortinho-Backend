@@ -4,7 +4,7 @@ import { and, eq } from "drizzle-orm";
 import { db } from "../../db.js";
 import { cards, cardEvents, mcpAuditLog, sealedProducts } from "../../drizzle/schema.js";
 import { allTools, findTool, runTool, type McpContext } from "../../src/mcp/registry.js";
-import { closeDb, ctxFor, makeCard, makeSealed, makeUser, resetDb } from "./helpers.js";
+import { closeDb, ctxFor, makeCard, makeSealed, makeUser, resetDb, policyShape } from "./helpers.js";
 
 const call = (ctx: McpContext, name: string, args: unknown = {}) => runTool(findTool(name), ctx, args);
 const data = (r: Awaited<ReturnType<typeof call>>) => r.structuredContent as any;
@@ -19,9 +19,9 @@ after(closeDb);
 
 test("tool policies", () => {
   for (const n of ["delete_card", "delete_sealed", "bulk_delete_cards"]) {
-    assert.deepEqual(allTools().find((t) => t.name === n)?.policy, { permissions: ["delete"], destructive: true }, n);
+    assert.deepEqual(policyShape(allTools().find((t) => t.name === n)?.policy), { permissions: ["delete"], destructive: true }, n);
   }
-  assert.deepEqual(allTools().find((t) => t.name === "bulk_update_cards")?.policy, { permissions: ["write"], destructive: false });
+  assert.deepEqual(policyShape(allTools().find((t) => t.name === "bulk_update_cards")?.policy), { permissions: ["write"], destructive: false });
 });
 
 test("grant without delete cannot delete", async () => {

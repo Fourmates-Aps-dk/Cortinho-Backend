@@ -1,6 +1,7 @@
-// External lookups (eBay, JustTCG, PSA, CGC). Each call counts against the same per-user limiter the web route uses
-// (same name, same max, same Clerk-id key), so MCP cannot exceed what the web allows. Upstream error text and keys
-// never reach the model.
+// External lookups (eBay, JustTCG, PSA, CGC). PSA, CGC and JustTCG count against the same per-user limiter the web
+// route uses (same name, max and Clerk-id key), so MCP and web share one budget. eBay uses the general `api` limiter
+// by name, but the web side of it is keyed by IP (it runs before auth), so the counters are separate; MCP still
+// can't exceed the web's per-minute max on its own. Upstream error text and keys never reach the model.
 import { z } from "zod";
 import { env } from "../../config/env.js";
 import { consumeLimit } from "../../middleware/rateLimit.js";
@@ -12,8 +13,8 @@ import * as psa from "../../services/psaService.js";
 import { currencyOf, defineTool, mcpActor, ok, toolError, type McpContext, type ToolResult } from "../registry.js";
 import { notFound } from "./cards.js";
 
-const LOOKUP = { permissions: ["lookups" as const], destructive: false };
-const LINK = { permissions: ["write" as const, "lookups" as const], destructive: false };
+const LOOKUP = { permissions: ["lookups" as const], destructive: false, openWorld: true };
+const LINK = { permissions: ["write" as const, "lookups" as const], destructive: false, idempotent: true, openWorld: true };
 const MONEY_NOTE = "Prices are USD numbers; currency.display is the user's preferred display currency (no conversion applied).";
 const GRADE_NOTE = `grade is "raw" or a grader and grade like "PSA 10", "BGS 9.5", "CGC 9", "SGC 10".`;
 
@@ -31,9 +32,10 @@ export function __setLookupDepsForTest(over: Partial<typeof real> = {}): void {
 }
 
 type Service = "eBay" | "JustTCG" | "PSA" | "CGC";
-// Name and max of the web limiter that guards the same service (see src/middleware/rateLimit.ts).
+// Name and max of the web limiter that guards the same service (see src/middleware/rateLimit.ts). Only PSA, CGC and
+// JustTCG share counters with the web (keyed by Clerk id there too).
 const LIMITERS: Record<Service, () => [string, number]> = {
-  eBay: () => ["api", env.RATE_LIMIT_MAX], // /api/v1/prices has no limiter of its own
+  eBay: () => ["api", env.RATE_LIMIT_MAX], // /api/v1/prices has no limiter of its own; the web `api` limiter keys on IP, so not shared
   JustTCG: () => ["ai", env.AI_RATE_LIMIT_MAX], // the web justtcg router uses aiLimiter
   PSA: () => ["psa", env.PSA_RATE_LIMIT_MAX],
   CGC: () => ["cgc", env.CGC_RATE_LIMIT_MAX],

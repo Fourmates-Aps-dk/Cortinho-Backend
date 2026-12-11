@@ -21,7 +21,7 @@ export const profileTools = [
     description:
       "Change the user's own profile (only the fields you pass): name, preferred display currency (USD, EUR, GBP or DKK; stored prices stay USD), username, public-profile settings, bio, avatar. Returns the updated profile.",
     input: updateProfileSchema,
-    policy: { permissions: ["write"], destructive: false },
+    policy: { permissions: ["write"], destructive: false, idempotent: true },
     run: async (ctx, patch) => {
       const r = await updateProfile(ctx.dbUserId, patch);
       if ("error" in r) return toolError("That username is taken.", "conflict");
