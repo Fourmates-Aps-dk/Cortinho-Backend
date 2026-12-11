@@ -127,10 +127,12 @@ Permissions:
 Flow:
 - First authenticated call from a new (`user_id`, `client_id`) pair creates a grant with the **default permissions `read`, `write`, `lookups`**. `delete` is off until the user turns it on in Cortinho. *(Decided by the user.)*
 - Creating a grant sends the user a notification via `notify()` (bell + Web Push): "<client name> connected to your Cortinho account. Review its permissions." Its URL opens Settings → Connected apps. *(Decided by the user.)*
-- **Revoke means "sign this connection out", not a permanent block.** Clients can re-register at will (a reinstall gets a new `client_id`), so blocking by client identity can't hold. On revoke: `status = revoked`, `revoked_at = now`. Tokens with `iat` at or before `revoked_at` are rejected with `401 invalid_token`.
+- **Revoke ("Disconnect") blocks the connection until the user allows it again in Cortinho.** *(Decided by the user 2026-12-11, after phase 0 showed that a client gets a fresh Clerk token silently, without any consent screen, so "reconnect on a new token" could not mean fresh consent.)* On revoke: `status = revoked`, `revoked_at = now`, `tokens_valid_after = now`.
+  - While revoked, every `/mcp` call for that grant gets **`403`** with the message "This app was disconnected from your Cortinho account. To use it again, open Cortinho → Settings → Connected apps and choose Allow again." No `WWW-Authenticate` challenge, so clients don't loop on re-authentication. New tokens never reactivate the grant.
+  - **Allow again** (Connected apps) sets `status = active`, `revoked_at = null`, keeps **the permissions the grant had** (never the defaults) and keeps `tokens_valid_after`, so tokens from before the revoke still get `401 invalid_token` and the client signs in again.
+  - The block holds for CIMD clients (Claude, ChatGPT…): their `client_id` is a stable URL. A client that registers a new `client_id` (DCR reinstall) is a new connection: new grant, defaults, "connected" notification.
   - We don't call Clerk to revoke. JWT access tokens can't be revoked there, and the grant check already blocks them.
   - **Never** delete or disable the shared OAuth application.
-- **Reconnecting never widens access.** A token issued after `revoked_at` (fresh consent) reactivates the grant with **the permissions it had when it was revoked**, not the defaults. The user is notified ("Claude reconnected to your Cortinho account"), and it shows in Connected apps. A turned-off permission stays off until the user turns it back on in Cortinho. A new `client_id` is a new connection: new grant, defaults, notification.
 - **The grant is read from the database on every call. No cache.** It's one indexed lookup on (`user_id`, `client_id`). Revocation and permission changes apply to every call that starts after the change commits.
 - A call already running when the user revokes may finish. We accept that window: it's milliseconds, and a write still lands in the audit log and the card timeline. No row locks between revoke and writes.
 - Redis may cache display-only data (client name, last used); never grant status or permissions.
@@ -274,10 +276,10 @@ On `app/dashboard/settings/page.tsx`, new section "Connected apps":
   - Transactions: get, update, and create against A's card ID.
   - Notifications: mark A's notifications read.
 - **Grant matrix (also required):**
-  - Revoked grant calls a read tool → 401.
-  - Revoked grant calls a write tool → 401.
-  - Token issued before `revoked_at` → 401.
-  - Reconnect after revoke keeps the earlier permissions (no widening).
+  - Revoked grant calls a read tool → 403 (no challenge).
+  - Revoked grant calls a write tool → 403 (no challenge).
+  - A fresh token (issued after `revoked_at`) on a revoked grant → still 403; the grant stays revoked.
+  - After Allow again: token issued before `revoked_at` → 401; fresh token → works with the earlier permissions (no widening).
   - Read-only grant calls a write tool → denied.
   - Grant without `lookups` calls a lookup → denied.
   - `link_card_to_justtcg` with only `write` → denied.
@@ -313,7 +315,7 @@ Build in phases. Each phase has an exit test that must pass before the next star
 ## 8. Decisions made by Claude (please check)
 
 - Grants in our DB rather than Clerk scopes (§7.3), checked on every call with no cache.
-- Revoke = sign out; reconnecting restores the permissions the grant had, never the defaults (§7.3). *(Changed after external review.)*
+- Revoke = block until the user chooses Allow again; that restores the permissions the grant had, never the defaults (§7.3). *(Changed after external review, then by the user after phase 0.)*
 - No Clerk-side token revocation: JWTs can't be revoked there; the grant check is the authority.
 - `delete_transaction` dropped from MCP until transactions get a void model (§7.4). *(Changed after external review.)*
 - Duplicate guard on creates instead of an idempotency-key table (§7.4). *(Pushed back on the review: clients don't send keys.)*

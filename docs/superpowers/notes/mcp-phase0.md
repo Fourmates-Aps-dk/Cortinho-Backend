@@ -78,4 +78,7 @@ After the revoke, Inspector got a 401, obtained a new token from Clerk without a
 call reactivated the grant (stored permissions kept, `mcp_reconnected` notification sent). The spec says a token
 issued after `revoked_at` comes from "fresh consent", but a client holding a Clerk session or refresh token can get
 a new token without showing consent. So "Disconnect" in Connected apps currently signs a client out only until its
-next token refresh. Decision needed before Task 16 (grants REST / revoke).
+next token refresh.
+
+**Decided (user, 2026-12-11): option A.** A revoked grant stays blocked (403, no auth challenge) until the user
+chooses "Allow again" in Connected apps; that restores the earlier permissions. Implemented in Task 16; spec §7.3 updated.

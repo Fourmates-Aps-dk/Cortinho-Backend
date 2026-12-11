@@ -591,7 +591,7 @@ Discovery: mount Clerk's `protectedResourceMetadataHandler` and `authorizationSe
 
 **Files:**
 - Create: `src/api/v1/mcpGrants.ts`
-- Modify: `src/api/v1/router.ts` (`v1.use("/mcp/grants", mcpGrantsRouter)`)
+- Modify: `src/api/v1/router.ts` (`v1.use("/mcp/grants", mcpGrantsRouter)`), `src/mcp/grants.ts`, `src/mcp/http.ts`, `src/mcp/types.ts` (reason `"blocked"`), Task 3 grant tests
 - Test: `tests/integration/grants-rest.int.test.ts`
 
 **Interfaces:**
@@ -600,11 +600,15 @@ Discovery: mount Clerk's `protectedResourceMetadataHandler` and `authorizationSe
   - `GET /api/v1/mcp/grants` → `Grant[]` serialised as `{ id, clientName, clientVerifiedDomain, clientRedirectDomain, permissions, status, createdAt, lastUsedAt, revokedAt }`. Never `clientId` in full for DCR clients; for CIMD, `clientId` is the URL and may be shown.
   - `PATCH /api/v1/mcp/grants/:id { permissions: Permission[] }` → the grant, or 404.
   - `DELETE /api/v1/mcp/grants/:id` → `{ revoked: true }`, or 404.
+  - `POST /api/v1/mcp/grants/:id/restore` ("Allow again") → the grant (active, earlier permissions, `tokens_valid_after` kept), or 404. Idempotent on an active grant.
+  - **Revoke semantics change (spec §7.3, decided by the user 2026-12-11):** in `src/mcp/grants.ts` remove the reactivate-on-fresh-token path and the `mcp_reconnected` notification; a revoked grant throws a new `McpAuthError` reason `"blocked"`, which `src/mcp/http.ts` maps to **403** with the spec's message and **no** `WWW-Authenticate` header. `tokens_valid_after` on an active grant still gives 401 + challenge. Add `restoreGrant(userId, grantId)` to grants.ts. Update the Task 3 tests that expect reactivation.
   - Also `GET /api/v1/mcp/info` → `{ enabled: boolean, url: string | null }` for the setup instructions. `enabled` is false when `MCP_ENABLED` is off or the user isn't in `MCP_ALLOWED_USERS`.
 - [ ] **Step 1: Failing tests** (REST auth stub from Task 10):
   - `lists only own grants`
   - `PATCH another user's grant is 404`
-  - `revoke via REST makes the next MCP call 401`: a full HTTP round trip: stub verifier token with `iat` before the revoke → `/mcp` call → 401
+  - `revoke via REST blocks the next MCP call`: full HTTP round trip; a token with `iat` before the revoke → 403 without `WWW-Authenticate`; a token with `iat` after the revoke → still 403, grant still revoked
+  - `restore via REST`: after restore, an old token (`iat` before the revoke) → 401 with challenge; a fresh token → 200 and the grant has its pre-revoke permissions
+  - `restore another user's grant is 404`
   - `info reports disabled for users outside the allowlist`
 - [ ] **Step 2: FAIL → implement → PASS. Step 3: Commit.** `feat(mcp): connected apps REST API`
 
@@ -634,8 +638,8 @@ Discovery: mount Clerk's `protectedResourceMetadataHandler` and `authorizationSe
       - Write: "Add and edit cards, prices, notes and transactions."
       - Delete: "Move cards and sealed products to the bin." Off by default.
       - Lookups: "Check eBay, JustTCG, PSA and CGC prices and certs. Uses your lookup limits."
-    - A "Sign out this app" button, with an inline confirm (not a browser dialog): "It loses access until you connect it again."
-  - Revoked grants show "Signed out" with no switches.
+    - A "Disconnect" button, with an inline confirm (not a browser dialog): "It loses access until you allow it again here."
+  - Revoked grants show "Disconnected" with no switches and an "Allow again" button (`POST …/restore`); after it, the app has its earlier permissions and must sign in again.
   - Toggling sends a PATCH and reverts on failure with an error line.
 - [ ] **Step 1: Implement using the settings page's existing `Panel`, `SettingRow`, `Switch`, `CopyButton`.** Export them from the page file if needed, or move them to `components/app/settings-ui.tsx` if importing from a page file is awkward.
 - [ ] **Step 2: `pnpm run lint && pnpm run build`.**
@@ -643,7 +647,7 @@ Discovery: mount Clerk's `protectedResourceMetadataHandler` and `authorizationSe
   - The notification bell shows "… connected to your Cortinho account".
   - The connection appears with Read/Write/Lookups on.
   - Turn Write off; `create_card` from Claude Code returns the "Turn on 'Write'" message.
-  - Sign out; the next call fails and Claude Code asks to re-authenticate.
+  - Disconnect; the next call fails with the "disconnected" message, also after Claude Code re-authenticates. Allow again; after signing in, calls work with the earlier permissions.
   - Reconnect; Write is still off.
 - [ ] **Step 4: Commit** (frontend). `feat: connected apps settings`
 
