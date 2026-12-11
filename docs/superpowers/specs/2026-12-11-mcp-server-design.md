@@ -307,8 +307,8 @@ Build in phases. Each phase has an exit test that must pass before the next star
 | 7 | Connected apps UI + notifications | revoke from UI blocks the next call |
 
 - Migrations: 0007 (`card_events` + unique (`id`, `user_id`) on `cards`), 0008 (`mcp_grants`, `mcp_audit_log`).
-- **Production:** `MCP_ENABLED=false` in production by default. It may be turned on there only with `MCP_ALLOWED_USERS` set to named test accounts (the owner's), so no public user can connect while auth runs on the Clerk development instance. Other users get a 403 tool-free response saying MCP isn't available yet.
-- **Out of scope (decided by the user):** moving to a production Clerk instance. **Public launch of MCP is blocked on it.** That move is its own project: user ID remapping, OAuth app and CIMD/DCR setup on the new instance, redirect URLs, forcing everyone to reconnect, rollback.
+- **Production:** `MCP_ENABLED=false` in production by default. Turning it on requires `MCP_ALLOWED_USERS` (restricts access to those accounts) or `MCP_PUBLIC=true` (open to every user; startup fails otherwise). Users outside an allowlist get a 403 tool-free response saying MCP isn't available yet. Decided by the user 2026-12-11: MCP opens to all users on the Clerk development instance (fewer than 50 users expected); production opens it with MCP_PUBLIC=true. Moving to a production Clerk instance later forces every user to reconnect.
+- **Out of scope (decided by the user):** moving to a production Clerk instance. Decided by the user 2026-12-11: MCP opens to all users on the Clerk development instance (fewer than 50 users expected); production opens it with MCP_PUBLIC=true. Moving to a production Clerk instance later forces every user to reconnect. That move is its own project: user ID remapping, OAuth app and CIMD/DCR setup on the new instance, redirect URLs, forcing everyone to reconnect, rollback.
 - Before enabling destructive tools for anyone but the owner: an independent security review of the implemented auth and grant code.
 - Update `CLAUDE.md` (MCP section) and `.env.example`.
 

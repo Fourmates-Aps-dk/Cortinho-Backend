@@ -50,13 +50,14 @@ export const envSchema = z.object({
   MCP_ENABLED:         z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
   MCP_RESOURCE_URL:    z.string().url().optional(),  // canonical /mcp URL; also the required token audience
   MCP_ALLOWED_ORIGINS: z.string().default("https://claude.ai,https://chatgpt.com"),
+  MCP_PUBLIC:          z.enum(["true", "false"]).default("false").transform((v) => v === "true"), // acknowledges open access in production
   MCP_ALLOWED_USERS:   z.string().regex(/^\s*\d+(\s*,\s*\d+)*\s*$/, "comma-separated numeric user ids").optional(),
   CLERK_SECRET_KEY:      z.string().min(1).optional(),
   CLERK_PUBLISHABLE_KEY: z.string().min(1).optional(),
 }).superRefine((e, ctx) => {
   if (!e.MCP_ENABLED) return;
-  if (e.NODE_ENV === "production" && !e.MCP_ALLOWED_USERS) {
-    ctx.addIssue({ code: "custom", path: ["MCP_ALLOWED_USERS"], message: "MCP_ALLOWED_USERS is required when MCP is enabled in production (Clerk development instance)" });
+  if (e.NODE_ENV === "production" && !e.MCP_ALLOWED_USERS && !e.MCP_PUBLIC) {
+    ctx.addIssue({ code: "custom", path: ["MCP_ALLOWED_USERS"], message: "Set MCP_ALLOWED_USERS, or MCP_PUBLIC=true to open MCP to every user" });
   }
   for (const k of ["MCP_RESOURCE_URL", "CLERK_SECRET_KEY", "CLERK_PUBLISHABLE_KEY"] as const) {
     if (!e[k]) ctx.addIssue({ code: "custom", path: [k], message: `${k} is required when MCP_ENABLED=true` });

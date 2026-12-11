@@ -8,10 +8,13 @@ const base = {
   MCP_ENABLED: "true", MCP_RESOURCE_URL: "https://api.example.test/mcp", CLERK_SECRET_KEY: "x", CLERK_PUBLISHABLE_KEY: "x",
 };
 
-test("MCP in production requires MCP_ALLOWED_USERS", () => {
+test("MCP in production requires MCP_ALLOWED_USERS or MCP_PUBLIC=true", () => {
   const prod = envSchema.safeParse({ ...base, NODE_ENV: "production" });
   assert.ok(!prod.success && prod.error.issues.some((i) => i.path[0] === "MCP_ALLOWED_USERS"));
   assert.ok(envSchema.safeParse({ ...base, NODE_ENV: "production", MCP_ALLOWED_USERS: "1,2" }).success);
+  assert.ok(!envSchema.safeParse({ ...base, NODE_ENV: "production", MCP_PUBLIC: "false" }).success);
+  assert.ok(envSchema.safeParse({ ...base, NODE_ENV: "production", MCP_PUBLIC: "true" }).success);
+  assert.ok(envSchema.safeParse({ ...base, NODE_ENV: "production", MCP_PUBLIC: "true", MCP_ALLOWED_USERS: "1" }).success);
   assert.ok(envSchema.safeParse({ ...base, NODE_ENV: "development" }).success);
   assert.ok(envSchema.safeParse({ ...base, NODE_ENV: "production", MCP_ENABLED: "false" }).success);
 });
