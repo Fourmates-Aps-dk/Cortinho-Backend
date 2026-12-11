@@ -57,7 +57,7 @@ export const handleMcp: McpHandler = async (req, res, token, dbUserId) => {
   const ac = new AbortController();
   res.on("close", () => ac.abort());
 
-  // A revoked grant throws McpAuthError; mcpRouter answers it with the 401 challenge, like a bad token.
+  // A disconnected grant throws McpAuthError("blocked") -> 403; a pre-revoke token throws "revoked" -> 401 challenge (see mcpRouter).
   const grant = await resolveGrant(dbUserId, token);
   const [user] = await db.select({ currency: users.currency }).from(users).where(eq(users.id, dbUserId));
   if (ac.signal.aborted) return; // client already gone

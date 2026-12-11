@@ -2,7 +2,7 @@
 // Clerk JWTs can't be revoked, so revoke marks the grant and tokens with iat <= revoked_at are rejected.
 // Read from the DB on every call; never cached.
 
-import { and, eq, lt, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db } from "../../db.js";
 import { mcpGrants } from "../../drizzle/schema.js";
 import { logger } from "../logger/index.js";
@@ -48,20 +48,23 @@ const findGrant = async (userId: number, clientId: string) =>
   (await db.select().from(mcpGrants).where(and(eq(mcpGrants.userId, userId), eq(mcpGrants.clientId, clientId))).limit(1))[0];
 
 /** Best-effort: a failed notification must not fail the MCP call. */
-async function tell(userId: number, type: "mcp_connected" | "mcp_reconnected", g: Row) {
+async function tell(userId: number, g: Row) {
   // A verified domain is more trustworthy than a self-chosen name, so it goes first.
   const who = g.clientVerifiedDomain?.slice(0, 100) || g.clientName || "An AI app";
   try {
     await notify(userId, {
-      type,
-      title: `${who} ${type === "mcp_connected" ? "connected to" : "reconnected to"} your Cortinho account`,
+      type: "mcp_connected",
+      title: `${who} connected to your Cortinho account`,
       body: "Review its permissions.",
       url: "/dashboard/settings#connected-apps",
     });
   } catch (err) {
-    logger.error({ err, userId, type }, "mcp grant notification failed");
+    logger.error({ err, userId }, "mcp grant notification failed");
   }
 }
+
+export const BLOCKED_MESSAGE =
+  "This app was disconnected from your Cortinho account. To use it again, open Cortinho → Settings → Connected apps and choose Allow again.";
 
 export async function resolveGrant(
   dbUserId: number,
@@ -86,29 +89,17 @@ export async function resolveGrant(
       .onConflictDoNothing({ target: [mcpGrants.userId, mcpGrants.clientId] })
       .returning();
     if (inserted) {
-      await tell(dbUserId, "mcp_connected", inserted);
+      await tell(dbUserId, inserted);
       return toGrant(inserted);
     }
     row = (await findGrant(dbUserId, token.clientId))!; // lost the race: the other call created it
   }
 
-  if (row.status === "revoked") {
-    // Only a token issued strictly after the revoke may reactivate; keeps the permissions the grant had.
-    // tokens_valid_after stays set, so tokens from before the revoke are still rejected below.
-    const [revived] = await db
-      .update(mcpGrants)
-      .set({ status: "active", revokedAt: null, updatedAt: new Date() })
-      .where(and(eq(mcpGrants.id, row.id), eq(mcpGrants.status, "revoked"), lt(mcpGrants.tokensValidAfter, token.issuedAt)))
-      .returning();
-    if (revived) {
-      await tell(dbUserId, "mcp_reconnected", revived);
-      return toGrant(revived);
-    }
-    row = (await findGrant(dbUserId, token.clientId))!; // someone else may have reactivated it
-  }
+  // Disconnected in Cortinho: stays blocked, whatever the token's age, until the user chooses Allow again (spec §7.3).
+  if (row.status === "revoked") throw new McpAuthError(BLOCKED_MESSAGE, "blocked");
 
-  // Every path: a token issued before the last revoke stays dead, even once the grant is active again.
-  if (row.status === "revoked" || (row.tokensValidAfter && token.issuedAt <= row.tokensValidAfter)) {
+  // After Allow again, tokens from before the revoke are still dead: the client signs in again.
+  if (row.tokensValidAfter && token.issuedAt <= row.tokensValidAfter) {
     throw new McpAuthError("This connection was signed out in Cortinho.", "revoked");
   }
 
@@ -155,4 +146,14 @@ export async function revokeGrant(dbUserId: number, grantId: number): Promise<bo
     .where(and(eq(mcpGrants.userId, dbUserId), eq(mcpGrants.id, grantId)))
     .returning({ id: mcpGrants.id });
   return rows.length > 0;
+}
+
+/** "Allow again": reactivates with the permissions the grant had; tokens_valid_after stays, so pre-revoke tokens still 401. */
+export async function restoreGrant(dbUserId: number, grantId: number): Promise<Grant | null> {
+  const [row] = await db
+    .update(mcpGrants)
+    .set({ status: "active", revokedAt: null, updatedAt: new Date() })
+    .where(and(eq(mcpGrants.userId, dbUserId), eq(mcpGrants.id, grantId)))
+    .returning();
+  return row ? toGrant(row) : null;
 }

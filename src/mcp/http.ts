@@ -96,7 +96,14 @@ export function mcpRouter(opts: { verifier: McpTokenVerifier; handle: McpHandler
         await opts.handle(req, res, token, dbUserId);
       } catch (err) {
         // A revoked grant is a sign-out: same challenge as a bad token, so the client re-authenticates.
-        if (err instanceof McpAuthError && !res.headersSent) return challenge();
+        if (err instanceof McpAuthError && !res.headersSent) {
+          // Disconnected in Cortinho: 403 and no challenge, so the client doesn't loop on re-authentication.
+          if (err.reason === "blocked") {
+            res.status(403).json({ jsonrpc: "2.0", error: { code: -32001, message: err.message }, id: null });
+            return;
+          }
+          return challenge();
+        }
         throw err;
       }
     },

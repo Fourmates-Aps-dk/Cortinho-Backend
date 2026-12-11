@@ -6,7 +6,7 @@ import { mcpGrants, notifications } from "../../drizzle/schema.js";
 import { McpAuthError, type ClientInfo, type VerifiedToken } from "../../src/mcp/types.js";
 import { resolveDbUser } from "../../src/services/userService.js";
 import {
-  listGrants, missingPermissions, resolveGrant, revokeGrant, updateGrantPermissions,
+  listGrants, missingPermissions, resolveGrant, restoreGrant, revokeGrant, updateGrantPermissions,
 } from "../../src/mcp/grants.js";
 import { closeDb, makeUser, resetDb } from "./helpers.js";
 
@@ -17,6 +17,7 @@ const info = (over: Partial<ClientInfo> = {}) => async (): Promise<ClientInfo> =
 const tok = (clerkUserId: string, issuedAt: Date, clientId = CLIENT): VerifiedToken => ({ clerkUserId, clientId, issuedAt });
 const notes = (userId: number) => db.select().from(notifications).where(eq(notifications.userId, userId));
 const revokedBy = (e: unknown) => e instanceof McpAuthError && e.reason === "revoked";
+const blockedBy = (e: unknown) => e instanceof McpAuthError && e.reason === "blocked";
 
 before(resetDb);
 after(async () => {
@@ -45,7 +46,7 @@ test("token issued before revoke is rejected", async () => {
   const u = await makeUser();
   const g = await resolveGrant(u.id, tok(u.clerkId, new Date()), info());
   await revokeGrant(u.id, g.id);
-  await assert.rejects(resolveGrant(u.id, tok(u.clerkId, new Date(Date.now() - 60_000)), info()), revokedBy);
+  await assert.rejects(resolveGrant(u.id, tok(u.clerkId, new Date(Date.now() - 60_000)), info()), blockedBy);
 });
 
 test("token issued at the same instant as revoke is rejected", async () => {
@@ -53,22 +54,49 @@ test("token issued at the same instant as revoke is rejected", async () => {
   const g = await resolveGrant(u.id, tok(u.clerkId, new Date()), info());
   await revokeGrant(u.id, g.id);
   const [row] = await db.select().from(mcpGrants).where(eq(mcpGrants.id, g.id));
-  await assert.rejects(resolveGrant(u.id, tok(u.clerkId, row.revokedAt!), info()), revokedBy);
+  await assert.rejects(resolveGrant(u.id, tok(u.clerkId, row.revokedAt!), info()), blockedBy);
 });
 
-test("reconnect keeps reduced permissions", async () => {
+test("a fresh token does not reactivate a revoked grant; Allow again keeps reduced permissions", async () => {
   const u = await makeUser();
   const g = await resolveGrant(u.id, tok(u.clerkId, new Date()), info());
   await updateGrantPermissions(u.id, g.id, ["read"]);
   await revokeGrant(u.id, g.id);
+  await assert.rejects(resolveGrant(u.id, tok(u.clerkId, new Date(Date.now() + 5_000)), info()), blockedBy);
+  const [row] = await db.select().from(mcpGrants).where(eq(mcpGrants.id, g.id));
+  assert.equal(row.status, "revoked");
+  assert.ok(row.revokedAt);
+  assert.deepEqual((await notes(u.id)).map((n) => n.type), ["mcp_connected"], "no reconnect notification");
+  const back = (await restoreGrant(u.id, g.id))!;
+  assert.deepEqual(back.permissions, ["read"]);
+  assert.equal(back.status, "active");
+  assert.equal(back.revokedAt, null);
+  assert.ok(back.tokensValidAfter);
   const again = await resolveGrant(u.id, tok(u.clerkId, new Date(Date.now() + 5_000)), info());
   assert.deepEqual(again.permissions, ["read"]);
-  assert.equal(again.status, "active");
-  assert.equal(again.revokedAt, null);
-  const types = (await notes(u.id)).map((n) => n.type).sort();
-  assert.deepEqual(types, ["mcp_connected", "mcp_reconnected"]);
-  const re = (await notes(u.id)).find((n) => n.type === "mcp_reconnected")!;
-  assert.equal(re.title, "claude.ai reconnected to your Cortinho account");
+  assert.deepEqual((await notes(u.id)).map((n) => n.type), ["mcp_connected"], "restore does not notify");
+});
+
+test("a blocked call does not bump last_used_at", async () => {
+  const u = await makeUser();
+  const g = await resolveGrant(u.id, tok(u.clerkId, new Date()), info());
+  await revokeGrant(u.id, g.id);
+  await assert.rejects(resolveGrant(u.id, tok(u.clerkId, new Date(Date.now() + 5_000)), info()), blockedBy);
+  const [row] = await db.select().from(mcpGrants).where(eq(mcpGrants.id, g.id));
+  assert.equal(row.lastUsedAt, null);
+});
+
+test("restoreGrant is scoped by user and idempotent on an active grant", async () => {
+  const a = await makeUser();
+  const b = await makeUser();
+  const g = await resolveGrant(a.id, tok(a.clerkId, new Date()), info());
+  await revokeGrant(a.id, g.id);
+  assert.equal(await restoreGrant(b.id, g.id), null);
+  assert.equal((await listGrants(a.id))[0].status, "revoked");
+  assert.equal((await restoreGrant(a.id, g.id))!.status, "active");
+  const twice = (await restoreGrant(a.id, g.id))!;
+  assert.equal(twice.status, "active");
+  assert.equal(await restoreGrant(a.id, 99999999), null);
 });
 
 test("new client id is a separate grant with defaults", async () => {
@@ -118,13 +146,14 @@ test("parallel first calls create one grant and one notification", async () => {
   assert.equal((await notes(u.id)).length, 1);
 });
 
-test("parallel reconnects reactivate once and notify once", async () => {
+test("parallel calls on a revoked grant all stay blocked", async () => {
   const u = await makeUser();
   const g = await resolveGrant(u.id, tok(u.clerkId, new Date()), info());
   await revokeGrant(u.id, g.id);
   const t = tok(u.clerkId, new Date(Date.now() + 5_000));
-  await Promise.all(Array.from({ length: 5 }, () => resolveGrant(u.id, t, info())));
-  assert.equal((await notes(u.id)).filter((n) => n.type === "mcp_reconnected").length, 1);
+  const r = await Promise.allSettled(Array.from({ length: 5 }, () => resolveGrant(u.id, t, info())));
+  assert.ok(r.every((x) => x.status === "rejected" && blockedBy(x.reason)));
+  assert.equal((await listGrants(u.id))[0].status, "revoked");
 });
 
 test("client name is sanitized; title prefers verified domain, then name, then fallback", async () => {
@@ -165,31 +194,17 @@ test("missingPermissions lists what the grant lacks", async () => {
   assert.deepEqual(missingPermissions(g, ["read", "write"]), []);
 });
 
-test("pre-revoke token stays rejected after reconnect", async () => {
+test("pre-revoke token stays rejected after Allow again", async () => {
   const u = await makeUser();
   const t1 = tok(u.clerkId, new Date(Date.now() - 60_000));
   const g = await resolveGrant(u.id, t1, info());
   await resolveGrant(u.id, t1, info()); // T1 works while active
   await revokeGrant(u.id, g.id);
-  const back = await resolveGrant(u.id, tok(u.clerkId, new Date(Date.now() + 5_000)), info());
-  assert.equal(back.status, "active");
-  assert.equal(back.revokedAt, null);
-  assert.ok(back.tokensValidAfter);
+  await assert.rejects(resolveGrant(u.id, t1, info()), blockedBy);
+  await restoreGrant(u.id, g.id);
   await assert.rejects(resolveGrant(u.id, t1, info()), revokedBy);
-});
-
-test("stale token cannot ride a concurrent reconnect", async () => {
-  const u = await makeUser();
-  const g = await resolveGrant(u.id, tok(u.clerkId, new Date()), info());
-  await revokeGrant(u.id, g.id);
-  const stale = tok(u.clerkId, new Date(Date.now() - 60_000));
-  const fresh = tok(u.clerkId, new Date(Date.now() + 5_000));
-  for (let i = 0; i < 5; i++) {
-    const [s, f] = await Promise.allSettled([resolveGrant(u.id, stale, info()), resolveGrant(u.id, fresh, info())]);
-    assert.equal(f.status, "fulfilled");
-    assert.ok(s.status === "rejected" && revokedBy(s.reason), "stale token rejected");
-    await revokeGrant(u.id, g.id); // go again
-  }
+  const fresh = await resolveGrant(u.id, tok(u.clerkId, new Date(Date.now() + 5_000)), info());
+  assert.equal(fresh.status, "active");
 });
 
 test("a failing notification does not fail the call", async () => {

@@ -300,7 +300,7 @@ test("server backstop hides errors thrown outside runTool's try; task calls are 
   }
 });
 
-test("revoked grant gets the same 401 challenge as a bad token", async () => {
+test("revoked grant is a 403 with no challenge", async () => {
   const u = await makeUser();
   const ctx = await ctxFor(u.id, ["read"], { clientId: CLIENT });
   await revokeGrant(u.id, ctx.grant.id);
@@ -316,11 +316,8 @@ test("revoked grant gets the same 401 challenge as a bad token", async () => {
         },
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
       });
-      assert.equal(res.status, 401);
-      assert.equal(
-        res.headers.get("www-authenticate"),
-        'Bearer resource_metadata="https://api.example.test/.well-known/oauth-protected-resource/mcp"',
-      );
+      assert.equal(res.status, 403);
+      assert.equal(res.headers.get("www-authenticate"), null);
     });
   } finally {
     await app.close();

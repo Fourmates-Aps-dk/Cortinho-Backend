@@ -15,6 +15,7 @@ import psaRouter          from "./psa.js";
 import cgcRouter          from "./cgc.js";
 import notificationsRouter from "./notifications.js";
 import justTcgRouter       from "./justtcg.js";
+import mcpGrantsRouter     from "./mcpGrants.js";
 
 /** `auth` is `requireAuth` unless a test stub is injected (createApp refuses a stub outside NODE_ENV=test). */
 export function createV1Router(auth: RequestHandler = requireAuth) {
@@ -38,6 +39,7 @@ export function createV1Router(auth: RequestHandler = requireAuth) {
   v1.use("/import",       importRouter);
   v1.use("/notifications", notificationsRouter);
   v1.use("/justtcg",       justTcgRouter);
+  v1.use("/mcp",           mcpGrantsRouter);
   v1.use("/upload",       uploadRouter);
   v1.use("/prices",       pricesRouter);
   v1.use("/ebay",         ebayRouter);

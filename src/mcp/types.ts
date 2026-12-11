@@ -15,7 +15,7 @@ export interface VerifiedToken {
 export type McpTokenVerifier = (authorization: string | undefined) => Promise<VerifiedToken>;
 
 export class McpAuthError extends Error {
-  constructor(message: string, readonly reason: "missing" | "invalid" | "revoked" | "forbidden") {
+  constructor(message: string, readonly reason: "missing" | "invalid" | "revoked" | "blocked" | "forbidden") {
     super(message);
     this.name = "McpAuthError";
   }
