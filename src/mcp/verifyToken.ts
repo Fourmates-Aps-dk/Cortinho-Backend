@@ -1,6 +1,6 @@
 // Verifies Clerk OAuth access tokens for /mcp. Only `oauth_token` with aud = MCP_RESOURCE_URL is accepted;
 // Clerk checks signature (instance JWKS, RS256), exp/nbf, token type (at+jwt) and audience (aud must contain the
-// resource URL; a token with no `aud` is rejected). `iss` is not compared; issuer is bound only via the JWKS key.
+// resource URL; a token with no `aud` is rejected); we then require aud to EQUAL the resource URL. `iss` is not compared; issuer is bound only via the JWKS key.
 import { createClerkClient } from "@clerk/backend";
 import { decodeJwt } from "@clerk/backend/jwt";
 import { env } from "../config/env.js";
@@ -14,26 +14,53 @@ function clerk() {
   return (client ??= createClerkClient({ secretKey: env.CLERK_SECRET_KEY, publishableKey: env.CLERK_PUBLISHABLE_KEY }));
 }
 
+/** RFC 6750: the scheme is case-insensitive. Returns the token, or null for a missing or non-Bearer header. */
+export function bearerToken(authorization: string | undefined): string | null {
+  return /^bearer[ \t]+(\S+)$/i.exec(authorization?.trim() ?? "")?.[1] ?? null;
+}
+
+/** `aud` must be exactly the resource URL (Clerk only checks that it contains it): a string, or an array of just it. */
+export function audienceIs(aud: unknown, expected: string): boolean {
+  return aud === expected || (Array.isArray(aud) && aud.length === 1 && aud[0] === expected);
+}
+
+// Clerk reports every OAuth-JWT failure as reason "token-verification-failed" and keeps the cause only in the
+// message, so a key-set load failure or network error can only be told apart from a bad token by its text.
+// A JWKS "kid mismatch" says "...signing key in JWKS that matches the kid", so match the load failures narrowly.
+const OUTAGE =
+  /failed to load jwks|error loading clerk jwks|jwks endpoint did not contain|failed to resolve jwk|missing clerk secret key|invalid secret key|fetch failed|econn(refused|reset)|enotfound|etimedout|eai_again|socket hang up/i;
+export function isClerkOutage(message: string): boolean {
+  return OUTAGE.test(message);
+}
+
 export const verifyMcpToken: McpTokenVerifier = async (authorization) => {
-  if (!authorization?.startsWith("Bearer ")) throw new McpAuthError("Missing bearer token", "missing");
+  const token = bearerToken(authorization);
+  if (!token) throw new McpAuthError("Missing bearer token", "missing");
 
   // authenticateRequest only reads the headers and (for session tokens) the URL; the URL here is never used.
-  const request = new Request(env.MCP_RESOURCE_URL!, { headers: { authorization } });
+  const request = new Request(env.MCP_RESOURCE_URL!, { headers: { authorization: `Bearer ${token}` } });
   const state = await clerk().authenticateRequest(request, {
     acceptsToken: "oauth_token",
     audience: env.MCP_RESOURCE_URL,
   });
-  if (!state.isAuthenticated) throw new McpAuthError("Invalid token", "invalid");
+  if (!state.isAuthenticated) {
+    // A Clerk/JWKS outage is not the caller's fault: a plain Error becomes a 503, not a 401 that makes clients re-auth.
+    if (isClerkOutage(state.message ?? "")) throw new Error(`Clerk token verification unavailable: ${state.message}`);
+    throw new McpAuthError("Invalid token", "invalid");
+  }
 
   const auth = state.toAuth();
   if (auth.tokenType !== "oauth_token" || !auth.userId || !auth.clientId) {
     throw new McpAuthError("Token has no user or client", "invalid");
   }
 
-  // The auth object doesn't expose `iat`, so read it from the (already verified) JWT.
-  let iat: unknown;
-  try { iat = decodeJwt(authorization.slice("Bearer ".length)).payload.iat; } catch { /* opaque token */ }
+  // The auth object doesn't expose `iat` or `aud`, so read them from the (already verified) JWT.
+  let iat: unknown, aud: unknown;
+  try {
+    ({ iat, aud } = decodeJwt(token).payload as { iat?: unknown; aud?: unknown });
+  } catch { /* opaque token */ }
   if (typeof iat !== "number") throw new McpAuthError("Token is not a JWT with iat", "invalid");
+  if (!audienceIs(aud, env.MCP_RESOURCE_URL!)) throw new McpAuthError("Token audience is not this resource", "invalid");
 
   return { clerkUserId: auth.userId, clientId: auth.clientId, issuedAt: new Date(iat * 1000) };
 };

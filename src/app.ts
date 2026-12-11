@@ -11,8 +11,11 @@ import publicProfilesRouter        from "./api/public/profiles.js";
 import publicCompsRouter           from "./api/public/comps.js";
 import { clerkWebhookHandler }    from "./webhooks/clerk.js";
 import { cronRouter }             from "./api/internal/cron.js";
+import { mcpRouter, notImplementedHandler } from "./mcp/http.js";
+import { verifyMcpToken }         from "./mcp/verifyToken.js";
+import type { McpTokenVerifier }  from "./mcp/types.js";
 
-export function createApp() {
+export function createApp(opts: { mcpVerifier?: McpTokenVerifier } = {}) {
   const app = express();
   app.set("trust proxy", 1); // Render sits one proxy hop in front; needed for per-IP rate limits
 
@@ -32,6 +35,10 @@ export function createApp() {
       },
     })
   );
+
+  // ── MCP — before the global CORS (which would answer its preflights and allow credentials) and before
+  // express.json() (it has its own 256kb parser). Own auth, no REST rate limiter.
+  app.use(mcpRouter({ verifier: opts.mcpVerifier ?? verifyMcpToken, handle: notImplementedHandler }));
 
   // ── Security (Helmet + CORS) ──────────────────────────────
   applySecurityMiddleware(app);

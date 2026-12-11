@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
+import type { AddressInfo } from "node:net";
 import { sql } from "drizzle-orm";
 import { db } from "../../db.js";
 import { cards, users, type NewCard } from "../../drizzle/schema.js";
+import { env, type Env } from "../../src/config/env.js";
+import { createApp } from "../../src/app.js";
 import type { CreateCardInput } from "../../src/services/cardService.js";
 
 /** Throws unless the URL points at this machine (a missing URL is refused too). */
@@ -59,4 +62,38 @@ export async function makeCard(
 /** Closes the connection pool so the test process can exit. */
 export async function closeDb(): Promise<void> {
   await db.$client.end();
+}
+
+/**
+ * Runs `fn` with `env` fields overridden, then restores them (in `finally`, so a failing test can't leak).
+ * `env` is the one parsed object every module imports, so mutating it is how tests flip MCP_ENABLED etc.
+ * Always use this instead of assigning to `env` directly, and don't run tests that use it concurrently
+ * (`pnpm test:int` runs with --test-concurrency=1; keep the tests in a file sequential).
+ * Code that reads `process.env` directly (e.g. @clerk/mcp-tools) is not affected.
+ */
+export async function withEnv<T>(overrides: Partial<Env>, fn: () => Promise<T> | T): Promise<T> {
+  const e = env as Record<string, unknown>;
+  const saved = Object.keys(overrides).map((k) => [k, k in e, e[k]] as const);
+  Object.assign(e, overrides);
+  try {
+    return await fn();
+  } finally {
+    for (const [k, had, v] of saved) {
+      if (had) e[k] = v;
+      else delete e[k];
+    }
+  }
+}
+
+/** Starts the real app on an ephemeral port. */
+export async function startApp(
+  opts: Parameters<typeof createApp>[0] = {},
+): Promise<{ url: string; close(): Promise<void> }> {
+  const server = createApp(opts).listen(0, "127.0.0.1");
+  await new Promise<void>((resolve, reject) => server.once("listening", resolve).once("error", reject));
+  const { port } = server.address() as AddressInfo;
+  return {
+    url: `http://127.0.0.1:${port}`,
+    close: () => new Promise<void>((resolve) => { server.close(() => resolve()); server.closeAllConnections(); }),
+  };
 }
