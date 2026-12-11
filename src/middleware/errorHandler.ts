@@ -3,6 +3,15 @@ import * as Sentry from "@sentry/node";
 import { logger } from "../logger/index.js";
 import { ErrorCode } from "../types/api.js";
 
+/** A caller-fixable input problem thrown from a service (400). */
+export class ValidationError extends Error {
+  readonly status = 400;
+  constructor(message: string) {
+    super(message);
+    this.name = "ValidationError";
+  }
+}
+
 // Global error handler — catches anything thrown by next(err) or async handlers.
 // Must be registered LAST, after all routes.
 export function globalErrorHandler(
@@ -22,7 +31,7 @@ export function globalErrorHandler(
   res.status(status).json({
     ok:        false,
     error: {
-      code:    ErrorCode.INTERNAL,
+      code:    err instanceof ValidationError ? ErrorCode.VALIDATION_ERROR : ErrorCode.INTERNAL,
       message: status < 500 ? err.message : "An unexpected error occurred",
     },
     requestId: req.requestId,

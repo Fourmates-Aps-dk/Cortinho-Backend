@@ -6,6 +6,7 @@ import { and, eq, lt, sql } from "drizzle-orm";
 import { db } from "../../db.js";
 import { mcpGrants } from "../../drizzle/schema.js";
 import { logger } from "../logger/index.js";
+import { cleanName } from "../utils/cleanName.js";
 import { notify } from "../services/notificationService.js";
 import { DEFAULT_PERMISSIONS, McpAuthError, PERMISSIONS } from "./types.js";
 import type { ClientInfo, Permission, VerifiedToken } from "./types.js";
@@ -42,10 +43,6 @@ const toGrant = (r: Row): Grant => ({
   createdAt: r.createdAt,
   lastUsedAt: r.lastUsedAt,
 });
-
-/** The name is client-controlled: strip control/format chars (bidi overrides, zero-width), cap at 100 code points, trim. */
-const cleanName = (s: string | null): string | null =>
-  Array.from(s?.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, "") ?? "").slice(0, 100).join("").trim() || null;
 
 const findGrant = async (userId: number, clientId: string) =>
   (await db.select().from(mcpGrants).where(and(eq(mcpGrants.userId, userId), eq(mcpGrants.clientId, clientId))).limit(1))[0];
