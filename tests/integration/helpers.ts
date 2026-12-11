@@ -1,11 +1,14 @@
 import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db } from "../../db.js";
-import { cards, users, type NewCard } from "../../drizzle/schema.js";
+import { cards, mcpGrants, users, type NewCard } from "../../drizzle/schema.js";
 import { env, type Env } from "../../src/config/env.js";
 import { createApp } from "../../src/app.js";
 import type { CreateCardInput } from "../../src/services/cardService.js";
+import { listGrants } from "../../src/mcp/grants.js";
+import type { McpContext } from "../../src/mcp/registry.js";
+import type { Permission } from "../../src/mcp/types.js";
 
 /** Throws unless the URL points at this machine (a missing URL is refused too). */
 export function assertLocalUrl(url: string | undefined): void {
@@ -57,6 +60,33 @@ export async function makeCard(
     .values({ name: "Test Card", ...overrides, userId } as NewCard)
     .returning({ id: cards.id });
   return row;
+}
+
+/** A tool context backed by a real, active grant row (created, or updated to these permissions). */
+export async function ctxFor(
+  userId: number,
+  permissions: Permission[],
+  opts: { clientId?: string } = {},
+): Promise<McpContext> {
+  assertLocalDb();
+  const clientId = opts.clientId ?? "test-client";
+  await db
+    .insert(mcpGrants)
+    .values({ userId, clientId, permissions, status: "active" })
+    .onConflictDoUpdate({
+      target: [mcpGrants.userId, mcpGrants.clientId],
+      set: { permissions, status: "active", revokedAt: null, tokensValidAfter: null },
+    });
+  const grant = (await listGrants(userId)).find((g) => g.clientId === clientId)!;
+  const [u] = await db.select({ clerkId: users.clerkId, currency: users.currency }).from(users).where(eq(users.id, userId));
+  return {
+    dbUserId: userId,
+    clerkUserId: u.clerkId,
+    grant,
+    currency: u.currency,
+    requestId: randomUUID(),
+    signal: new AbortController().signal,
+  };
 }
 
 /** Closes the connection pool so the test process can exit. */

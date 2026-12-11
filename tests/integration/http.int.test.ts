@@ -5,7 +5,9 @@ import { closeDb, makeUser, resetDb, startApp, withEnv } from "./helpers.js";
 import { McpAuthError, type McpTokenVerifier } from "../../src/mcp/types.js";
 
 const RESOURCE = "https://api.example.test/mcp";
-const ON = { MCP_ENABLED: true, MCP_RESOURCE_URL: RESOURCE, MCP_ALLOWED_USERS: undefined };
+const ON = { MCP_ENABLED: true, MCP_RESOURCE_URL: RESOURCE, MCP_ALLOWED_USERS: undefined,
+  // describeClient would otherwise call the real Clerk API with a key from .env for new grants
+  CLERK_SECRET_KEY: undefined };
 
 // "Bearer good-<clerkId>" -> token for that Clerk user; "Bearer outage" -> Clerk down; anything else -> invalid/missing.
 const verifier: McpTokenVerifier = async (auth) => {
@@ -51,7 +53,7 @@ test("allowed origin gets cors for that origin only", async () => {
   const u = await makeUser();
   await withEnv(ON, async () => {
     const res = await post({ origin: "https://claude.ai", authorization: `Bearer good-${u.clerkId}` });
-    assert.equal(res.status, 501); // passed every gate, reached the default handler
+    assert.equal(res.status, 406); // passed every gate, reached the MCP transport (which wants an Accept header)
     assert.equal(res.headers.get("access-control-allow-origin"), "https://claude.ai");
     assert.equal(res.headers.get("access-control-allow-credentials"), null);
 
@@ -134,7 +136,7 @@ test("user outside allowlist is 403", async () => {
     assert.equal(body.jsonrpc, "2.0");
     assert.equal(body.error.message, "Cortinho's AI connection isn't available for your account yet.");
     const yes = await post({ authorization: `Bearer good-${allowed.clerkId}` });
-    assert.equal(yes.status, 501);
+    assert.equal(yes.status, 406); // reached the MCP transport
   });
 });
 

@@ -8,12 +8,20 @@ import { lookupPrices, hasEbayCredentials } from "../services/ebayService.js";
 import { logger } from "../logger/index.js";
 import { env } from "../config/env.js";
 import { sendWishlistAlerts } from "../services/alertService.js";
+import { pruneAuditLog } from "../mcp/audit.js";
+import * as Sentry from "@sentry/node";
 
 const BATCH = 40;
 const MIN_SAMPLE = 3;
 export const AUTO_SOURCE = "ebay_auto";
 
 export async function runPriceSnapshot(batch = BATCH) {
+  // Rides the hourly trigger; a failed prune must not stop the snapshot.
+  await pruneAuditLog().catch((err) => {
+    logger.error({ err }, "mcp audit prune failed");
+    Sentry.captureException(err);
+  });
+
   const due = await db
     .select({
       id: cards.id, name: cards.name, year: cards.year, setName: cards.setName,

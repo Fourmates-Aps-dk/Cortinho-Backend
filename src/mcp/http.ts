@@ -16,10 +16,6 @@ import { McpAuthError, type McpTokenVerifier, type VerifiedToken } from "./types
 
 export type McpHandler = (req: Request, res: Response, token: VerifiedToken, dbUserId: number) => Promise<void>;
 
-export const notImplementedHandler: McpHandler = async (req, res) => {
-  sendError(res, 501, ErrorCode.INTERNAL, "MCP is not implemented yet", req.requestId);
-};
-
 const csv = (v: string) => v.split(",").map((s) => s.trim()).filter(Boolean);
 
 function resourceMetadataUrl(): string {
@@ -70,14 +66,15 @@ export function mcpRouter(opts: { verifier: McpTokenVerifier; handle: McpHandler
     (req, res, next) => (req.method === "OPTIONS" ? void res.sendStatus(204) : next()),
     express.json({ limit: "256kb" }),
     async (req, res) => {
+      const challenge = () => {
+        res.set("WWW-Authenticate", `Bearer resource_metadata="${resourceMetadataUrl()}"`);
+        sendError(res, 401, ErrorCode.UNAUTHORIZED, "Invalid or missing access token", req.requestId);
+      };
       let token: VerifiedToken;
       try {
         token = await opts.verifier(req.headers.authorization);
       } catch (err) {
-        if (err instanceof McpAuthError) {
-          res.set("WWW-Authenticate", `Bearer resource_metadata="${resourceMetadataUrl()}"`);
-          return sendError(res, 401, ErrorCode.UNAUTHORIZED, "Invalid or missing access token", req.requestId);
-        }
+        if (err instanceof McpAuthError) return challenge();
         // Verifier couldn't decide (Clerk/JWKS down): the caller's token may be fine, so no 401 challenge.
         logger.error({ err, requestId: req.requestId }, "MCP token verification unavailable");
         return sendError(res, 503, ErrorCode.INTERNAL, "Authentication is temporarily unavailable", req.requestId);
@@ -93,7 +90,13 @@ export function mcpRouter(opts: { verifier: McpTokenVerifier; handle: McpHandler
         return;
       }
 
-      await opts.handle(req, res, token, dbUserId);
+      try {
+        await opts.handle(req, res, token, dbUserId);
+      } catch (err) {
+        // A revoked grant is a sign-out: same challenge as a bad token, so the client re-authenticates.
+        if (err instanceof McpAuthError && !res.headersSent) return challenge();
+        throw err;
+      }
     },
   );
 
