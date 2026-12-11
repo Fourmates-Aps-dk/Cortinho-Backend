@@ -6,7 +6,9 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../../db.js";
 import { mcpAuditLog } from "../../drizzle/schema.js";
-import { __setEnforceLimitsInTest, consumeLimit } from "../../src/middleware/rateLimit.js";
+import { MemoryStore } from "express-rate-limit";
+import { env } from "../../src/config/env.js";
+import { __setEnforceLimitsInTest, consumeLimit, psaLimiter } from "../../src/middleware/rateLimit.js";
 import { __testTools, defineTool, findTool, ok, runTool, type McpContext } from "../../src/mcp/registry.js";
 import { McpAuthError, type McpTokenVerifier } from "../../src/mcp/types.js";
 import { closeDb, ctxFor, makeUser, resetDb, startApp, withEnv } from "./helpers.js";
@@ -163,6 +165,35 @@ test("consumeLimit reports retryAfterSec and is skipped under test unless asked"
     assert.ok(denied.retryAfterSec >= 1 && denied.retryAfterSec <= 60);
   } finally {
     __setEnforceLimitsInTest(true);
+  }
+});
+
+test("consumeLimit shares the web limiter counter", async () => {
+  const key = randomUUID();
+  const max = env.PSA_RATE_LIMIT_MAX;
+  const web = async () => { // one request through the Express psa limiter (skipped under test, so pose as production)
+    let status = 200;
+    const res: any = { statusCode: 200, headersSent: false, setHeader() {}, getHeader() {}, status(c: number) { status = c; return res; }, json() { return res; } };
+    await withEnv({ NODE_ENV: "production" as any }, () =>
+      new Promise<void>((resolve) => { res.json = () => resolve(); (psaLimiter as any)({ ip: "127.0.0.1", userId: key, headers: {}, app: { get: () => false } }, res, () => resolve()); }));
+    return status;
+  };
+  const inits: unknown[] = [];
+  const realInit = MemoryStore.prototype.init;
+  MemoryStore.prototype.init = function (this: MemoryStore, o: any) { inits.push(o); return realInit.call(this, o); };
+  try {
+    for (let i = 0; i < 3; i++) assert.equal(await web(), 200);
+    // consumeLimit's first use of "psa" must not re-init the store the web limiter already set up
+    for (let i = 0; i < max - 3; i++) assert.equal((await consumeLimit("psa", key, max, env.RATE_LIMIT_WINDOW_MS, { enforceInTest: true })).ok, true);
+    assert.equal(inits.length, 0);
+    // the web hits counted: the next consumeLimit is over the limit, and so is the web limiter itself
+    assert.equal((await consumeLimit("psa", key, max, env.RATE_LIMIT_WINDOW_MS, { enforceInTest: true })).ok, false);
+    assert.equal(await web(), 429);
+    // a name with no web limiter is still initialised once
+    await consumeLimit("t15fresh", key, 5, 60_000, { enforceInTest: true });
+    assert.equal(inits.length, 1);
+  } finally {
+    MemoryStore.prototype.init = realInit;
   }
 });
 

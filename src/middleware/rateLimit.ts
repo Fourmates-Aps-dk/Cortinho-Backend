@@ -18,14 +18,20 @@ const storeFor = (name: string): Store => {
   }
   return s;
 };
-const limit = (name: string, opts: Partial<Options>) => rateLimit({ ...opts, store: storeFor(name) });
+// Names whose store has been init()ed. express-rate-limit inits the store it is given, so limit() marks the name;
+// consumeLimit() then only inits stores nobody else did.
+const initialised = new Set<string>();
+const limit = (name: string, opts: Partial<Options>) => {
+  const mw = rateLimit({ ...opts, store: storeFor(name) });
+  initialised.add(name);
+  return mw;
+};
 
 // Tests flip this so MCP limits are enforced even though NODE_ENV=test normally skips them. Reset it after use.
 let enforceInTest = false;
 export const __setEnforceLimitsInTest = (v: boolean): void => { enforceInTest = v; };
 export const limitsEnforced = (): boolean => env.NODE_ENV !== "test" || enforceInTest;
 
-const initialised = new Set<string>();
 /**
  * Counts one hit for `key` against the named limiter without Express (MCP tool calls). For a name that also has a web
  * limiter ("api", "ai", "psa", "cgc") this is the same counter, so MCP cannot exceed what the web allows.
@@ -38,7 +44,7 @@ export async function consumeLimit(
   const store = storeFor(name);
   if (!initialised.has(name)) {
     initialised.add(name);
-    store.init?.({ windowMs } as Options); // re-init of a store the web limiter already set up is harmless
+    store.init?.({ windowMs } as Options); // only for names with no web limiter (limit() inits its own)
   }
   const { totalHits, resetTime } = await store.increment(key);
   if (totalHits <= max) return { ok: true, retryAfterSec: 0 };
