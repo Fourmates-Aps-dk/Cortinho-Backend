@@ -1,5 +1,6 @@
 // Verifies Clerk OAuth access tokens for /mcp. Only `oauth_token` with aud = MCP_RESOURCE_URL is accepted;
-// Clerk checks signature (JWKS, RS256), issuer, exp/nbf, token type and audience. A token with no `aud` is rejected.
+// Clerk checks signature (instance JWKS, RS256), exp/nbf, token type (at+jwt) and audience (aud must contain the
+// resource URL; a token with no `aud` is rejected). `iss` is not compared; issuer is bound only via the JWKS key.
 import { createClerkClient } from "@clerk/backend";
 import { decodeJwt } from "@clerk/backend/jwt";
 import { env } from "../config/env.js";
