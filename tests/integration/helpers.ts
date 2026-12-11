@@ -139,3 +139,15 @@ export async function startApp(
     close: () => new Promise<void>((resolve) => { server.close(() => resolve()); server.closeAllConnections(); }),
   };
 }
+
+/** REST auth stand-in for createApp({ restAuthStub }): the `x-test-user` header is the DB user id. */
+export const testAuthStub: NonNullable<Parameters<typeof createApp>[0]>["restAuthStub"] = (req, res, next) => {
+  const id = Number(req.headers["x-test-user"]);
+  if (!Number.isInteger(id)) {
+    res.status(401).json({ ok: false, error: { code: "UNAUTHORIZED", message: "no test user" } });
+    return;
+  }
+  req.dbUserId = id;
+  req.userId = `test_${id}`;
+  next();
+};

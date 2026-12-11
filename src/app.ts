@@ -1,12 +1,13 @@
 // Express app factory — separated from listen() so tests can import without binding a port.
 
-import express from "express";
+import express, { type RequestHandler } from "express";
+import { env }                from "./config/env.js";
 import { requestId }              from "./middleware/requestId.js";
 import { applySecurityMiddleware } from "./middleware/security.js";
 import { globalErrorHandler }     from "./middleware/errorHandler.js";
 import { logger }                 from "./logger/index.js";
 import pinoHttp                   from "pino-http";
-import v1Router                   from "./api/v1/router.js";
+import { createV1Router }         from "./api/v1/router.js";
 import publicProfilesRouter        from "./api/public/profiles.js";
 import publicCompsRouter           from "./api/public/comps.js";
 import { clerkWebhookHandler }    from "./webhooks/clerk.js";
@@ -16,7 +17,8 @@ import { handleMcp }              from "./mcp/server.js";
 import { verifyMcpToken }         from "./mcp/verifyToken.js";
 import type { McpTokenVerifier }  from "./mcp/types.js";
 
-export function createApp(opts: { mcpVerifier?: McpTokenVerifier } = {}) {
+export function createApp(opts: { mcpVerifier?: McpTokenVerifier; restAuthStub?: RequestHandler } = {}) {
+  if (opts.restAuthStub && env.NODE_ENV !== "test") throw new Error("restAuthStub is only allowed when NODE_ENV=test");
   const app = express();
   app.set("trust proxy", 1); // Render sits one proxy hop in front; needed for per-IP rate limits
 
@@ -74,7 +76,7 @@ export function createApp(opts: { mcpVerifier?: McpTokenVerifier } = {}) {
   app.use("/api/public/comps", publicCompsRouter);
 
   // ── Versioned API ─────────────────────────────────────────
-  app.use("/api/v1", v1Router);
+  app.use("/api/v1", createV1Router(opts.restAuthStub));
 
   // ── 404 ───────────────────────────────────────────────────
   app.use((req, res) => {

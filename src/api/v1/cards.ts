@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { asyncHandler } from "../../middleware/errorHandler.js";
-import { validate, idParamSchema } from "../../middleware/validate.js";
+import { validate, idParamSchema, paginationSchema } from "../../middleware/validate.js";
 import { sendSuccess, sendError } from "../../utils/response.js";
 import { ErrorCode } from "../../types/api.js";
 import {
@@ -10,6 +10,7 @@ import {
 } from "../../services/cardService.js";
 import { z } from "zod";
 import { aiLimiter } from "../../middleware/rateLimit.js";
+import { WEB, addCardNote, addCardNoteSchema, listCardEvents, type CardEvent } from "../../services/cardEventService.js";
 import { tidyCards } from "../../services/tidyService.js";
 
 const router = Router();
@@ -161,6 +162,34 @@ router.post(
     );
     if (!entry) return sendError(res, 404, ErrorCode.NOT_FOUND, "Card not found", req.requestId);
     sendSuccess(res, entry, 201, req.requestId);
+  })
+);
+
+// GET/POST /v1/cards/:id/events — a card's timeline, plus user-written notes
+const eventDto = (e: CardEvent) => ({
+  id: e.id, type: e.type, source: e.source, clientName: e.clientName,
+  changes: e.changes, note: e.note, occurredAt: e.occurredAt, createdAt: e.createdAt,
+});
+
+router.get(
+  "/:id/events",
+  validate(idParamSchema, "params"),
+  validate(paginationSchema, "query"),
+  asyncHandler(async (req, res) => {
+    const result = await listCardEvents(req.dbUserId!, (req.params as any).id, (req as any).parsedQuery);
+    if (!result) return sendError(res, 404, ErrorCode.NOT_FOUND, "Card not found", req.requestId);
+    sendSuccess(res, { items: result.items.map(eventDto), total: result.total }, 200, req.requestId);
+  })
+);
+
+router.post(
+  "/:id/events",
+  validate(idParamSchema, "params"),
+  validate(addCardNoteSchema),
+  asyncHandler(async (req, res) => {
+    const event = await addCardNote(req.dbUserId!, (req.params as any).id, req.body, WEB);
+    if (!event) return sendError(res, 404, ErrorCode.NOT_FOUND, "Card not found", req.requestId);
+    sendSuccess(res, eventDto(event), 201, req.requestId);
   })
 );
 

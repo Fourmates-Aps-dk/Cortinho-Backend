@@ -1,4 +1,5 @@
 import { and, count, desc, eq, isNull } from "drizzle-orm";
+import { z } from "zod";
 import { db } from "../../db.js";
 import { cardEvents, cards, type Card } from "../../drizzle/schema.js";
 import { env } from "../config/env.js";
@@ -152,6 +153,14 @@ export async function listCardEvents(
 }
 
 const FIFTY_YEARS_MS = 50 * 365.25 * 24 * 3600 * 1000;
+/** Browser clocks run fast; accept a timestamp this far ahead of the server. */
+const CLOCK_SKEW_MS = 60_000;
+
+/** Body of POST /cards/:id/events. */
+export const addCardNoteSchema = z.object({
+  note: z.string().trim().min(1).max(2000),
+  occurredAt: z.iso.datetime({ offset: true }).transform((s) => new Date(s)).optional(),
+});
 
 export async function addCardNote(
   userId: number,
@@ -165,8 +174,8 @@ export async function addCardNote(
   const len = Array.from(note).length;
   if (len < 1 || len > 2000) throw new ValidationError("note must be 1 to 2000 characters");
   const at = input.occurredAt;
-  if (at && (Number.isNaN(at.getTime()) || at.getTime() > Date.now() || at.getTime() < card.createdAt.getTime() - FIFTY_YEARS_MS)) {
-    throw new ValidationError("occurredAt must be a date in the past, no earlier than 50 years before the card was added");
+  if (at && (Number.isNaN(at.getTime()) || at.getTime() > Date.now() + CLOCK_SKEW_MS || at.getTime() < card.createdAt.getTime() - FIFTY_YEARS_MS)) {
+    throw new ValidationError("occurredAt must not be in the future, and no earlier than 50 years before the card was added");
   }
   const [row] = await insertEvent(db, { cardId, userId, type: "note", actor, note, occurredAt: at });
   return row;
