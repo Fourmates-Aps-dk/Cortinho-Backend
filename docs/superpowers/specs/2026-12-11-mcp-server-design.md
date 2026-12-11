@@ -41,7 +41,7 @@ It has to be "enterprise grade": real sign-in per user, per-connection permissio
 - Existing REST auth (`src/middleware/auth.ts`) verifies Clerk **session JWTs** manually against JWKS. MCP needs Clerk **OAuth access tokens**, a different token type. REST auth stays unchanged.
 - Business logic lives in `src/services/*` and is already scoped by `userId`. MCP tools must call these, not duplicate them.
 - Migrations after 0001 are handwritten idempotent SQL applied manually. New tables must be added to `OWNED_TABLES` in `drizzle.config.ts`.
-- Production currently runs on a Clerk **development** instance (console warning on cortinho.vercel.app). OAuth for real users needs a production Clerk instance before public launch.
+- Production currently runs on a Clerk **development** instance (console warning on cortinho.vercel.app). Decided 2026-12-11: MCP opens to all users on the development instance (MCP_PUBLIC=true); a production Clerk instance is a later project.
 - External price/cert APIs are rate-limited and some are paid per call (parse.bot, JustTCG free tier 100/day). MCP must reuse the existing per-user limiters for them.
 - Frontend follows the Holo design system (`frontend/DESIGN.md`, `components/app/app.css`). No Tailwind colour utilities.
 
@@ -322,7 +322,7 @@ Build in phases. Each phase has an exit test that must pass before the next star
 - Write-tool audit rows committed before the handler runs; read audit is best effort (§7.6). *(Changed after external review.)*
 - Rate limits: per connection, per user, per-user concurrency, global MCP concurrency; per-provider global budget deferred (§7.7).
 - In-flight calls at revoke time may finish; no row locks (§7.3). *(Pushed back on the review.)*
-- Production: MCP on only for allowlisted accounts until the production Clerk move (§7.10). *(Changed after external review.)*
+- Production: MCP open to all users on the Clerk development instance via `MCP_PUBLIC=true` (decided 2026-12-11, §7.10); `MCP_ALLOWED_USERS` still restricts when set. *(Changed after external review.)*
 - Money: USD plus the user's currency code, no backend conversion (§7.4).
 - `create_transaction` has optional `markCardSold`, default false, matching the web app (§7.4).
 - If Clerk tokens don't carry our audience, stop and ask; no weaker fallback (§7.2).
