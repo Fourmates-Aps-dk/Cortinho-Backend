@@ -173,7 +173,7 @@ router.post(
   "/import",
   validate(importSchema),
   asyncHandler(async (req, res) => {
-    const result = await bulkCreateCards(req.dbUserId!, req.body.rows);
+    const result = await bulkCreateCards(req.dbUserId!, req.body.rows, { source: "import" });
     sendSuccess(res, result, 200, req.requestId);
   })
 );

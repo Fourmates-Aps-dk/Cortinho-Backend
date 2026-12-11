@@ -5,7 +5,7 @@ import { cache, CacheKey } from "../cache/index.js";
 import type { NewCard } from "../../drizzle/schema.js";
 import { z } from "zod";
 import { patchSchema } from "../utils/schema.js";
-import { WEB, diffCard, eventTypeFor, recordCardEvent, type Actor } from "./cardEventService.js";
+import { WEB, diffCard, eventTypeFor, recordCardEvent, recordCardEvents, type Actor } from "./cardEventService.js";
 
 // ── Schemas ───────────────────────────────────────────────────
 
@@ -184,7 +184,7 @@ export async function bulkCreateCards(userId: number, rows: any[], actor: Actor 
       if (priceInserts.length > 0) {
         await tx.insert(priceHistory).values(priceInserts);
       }
-      for (const { id } of inserted) await recordCardEvent(tx, { cardId: id, userId, type: "created", actor });
+      await recordCardEvents(tx, inserted.map(({ id }) => ({ cardId: id, userId, type: "created" as const, actor })));
     });
     await cache.del(CacheKey.userCards(userId));
   }
@@ -244,10 +244,11 @@ export async function bulkUpdateCards(
       (await tx.select().from(cards).where(where).orderBy(cards.id).for("update")).map((c) => [c.id, c]),
     );
     const rows = await tx.update(cards).set({ ...patch, updatedAt: new Date() }).where(where).returning();
-    for (const after of rows) {
+    const events = rows.flatMap((after) => {
       const changes = diffCard(before.get(after.id)!, after);
-      if (changes) await recordCardEvent(tx, { cardId: after.id, userId, type: eventTypeFor(changes), actor, changes });
-    }
+      return changes ? [{ cardId: after.id, userId, type: eventTypeFor(changes), actor, changes }] : [];
+    });
+    await recordCardEvents(tx, events);
     return rows.length;
   });
   await cache.del(CacheKey.userCards(userId));
@@ -256,12 +257,15 @@ export async function bulkUpdateCards(
 
 export async function bulkSoftDeleteCards(userId: number, ids: number[], actor: Actor = WEB) {
   const count = await db.transaction(async (tx) => {
+    const where = and(inArray(cards.id, ids), eq(cards.userId, userId), isNull(cards.deletedAt));
+    // Ordered locks: concurrent bulk writes over overlapping ids can't deadlock
+    await tx.select({ id: cards.id }).from(cards).where(where).orderBy(cards.id).for("update");
     const rows = await tx
       .update(cards)
       .set({ deletedAt: new Date(), updatedAt: new Date() })
-      .where(and(inArray(cards.id, ids), eq(cards.userId, userId), isNull(cards.deletedAt)))
+      .where(where)
       .returning({ id: cards.id });
-    for (const { id } of rows) await recordCardEvent(tx, { cardId: id, userId, type: "deleted", actor });
+    await recordCardEvents(tx, rows.map(({ id }) => ({ cardId: id, userId, type: "deleted" as const, actor })));
     return rows.length;
   });
   await cache.del(CacheKey.userCards(userId));

@@ -1,7 +1,7 @@
 import { db } from "../../db.js";
 import { cards, priceHistory } from "../../drizzle/schema.js";
 import { z } from "zod";
-import { recordCardEvent, type Actor } from "./cardEventService.js";
+import { recordCardEvents, type Actor } from "./cardEventService.js";
 
 const rowSchema = z.object({
   name:          z.string().min(1).max(256),
@@ -58,6 +58,7 @@ export async function importCards(userId: number, rawRows: Record<string, unknow
 
   // Bulk insert all valid cards in one transaction
   await db.transaction(async (tx) => {
+    const ids: number[] = [];
     for (const { card, currentValue } of validRows) {
       const [inserted] = await tx
         .insert(cards)
@@ -77,9 +78,10 @@ export async function importCards(userId: number, rawRows: Record<string, unknow
         });
       }
 
-      await recordCardEvent(tx, { cardId: inserted.id, userId, type: "created", actor });
+      ids.push(inserted.id);
       result.imported++;
     }
+    await recordCardEvents(tx, ids.map((cardId) => ({ cardId, userId, type: "created" as const, actor })));
   });
 
   return result;

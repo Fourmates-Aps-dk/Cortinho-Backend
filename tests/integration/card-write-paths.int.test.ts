@@ -18,6 +18,7 @@ beforeEach(resetDb);
 afterEach(() => forceCardEventFailure(false));
 after(closeDb);
 
+const FORCED = /forced card event failure/;
 const events = (cardId?: number) =>
   db.select().from(cardEvents)
     .where(cardId === undefined ? undefined : eq(cardEvents.cardId, cardId))
@@ -33,12 +34,12 @@ test("createCard writes created/web", async () => {
   assert.equal((await db.select().from(priceHistory)).length, 1);
 });
 
-test("bulkCreateCards writes one created event per inserted card", async () => {
+test("bulkCreateCards (CSV route passes the import actor) writes one created event per inserted card", async () => {
   const u = await makeUser();
-  const r = await bulkCreateCards(u.id, [{ name: "A", currentValue: 5 }, { name: "B" }, { name: "" }]);
+  const r = await bulkCreateCards(u.id, [{ name: "A", currentValue: 5 }, { name: "B" }, { name: "" }], { source: "import" });
   assert.equal(r.imported, 2);
   const ev = await events();
-  assert.deepEqual(ev.map((e) => [e.type, e.source]), [["created", "web"], ["created", "web"]]);
+  assert.deepEqual(ev.map((e) => [e.type, e.source]), [["created", "import"], ["created", "import"]]);
   assert.equal(new Set(ev.map((e) => e.cardId)).size, 2);
 });
 
@@ -167,15 +168,15 @@ test("event and change roll back together", async () => {
   const u = await makeUser();
   const c = await makeCard(u.id, { name: "Keep", currentValue: 10 } as any);
   forceCardEventFailure(true);
-  await assert.rejects(updateCard(u.id, c.id, { name: "Changed", currentValue: 99 }));
-  await assert.rejects(softDeleteCard(u.id, c.id));
-  await assert.rejects(logPrice(u.id, c.id, 5));
-  await assert.rejects(createCard(u.id, newCard({ name: "Nope", currentValue: 3 })));
-  await assert.rejects(bulkUpdateCards(u.id, [c.id], { status: "sold" }));
-  await assert.rejects(bulkSoftDeleteCards(u.id, [c.id]));
-  await assert.rejects(createTransaction(u.id, { type: "buy", price: 1, transactionDate: "2026-01-01", cardId: c.id }));
-  await assert.rejects(importCards(u.id, [{ name: "Imp" }]));
-  await assert.rejects(bulkCreateCards(u.id, [{ name: "Bulk" }]));
+  await assert.rejects(updateCard(u.id, c.id, { name: "Changed", currentValue: 99 }), FORCED);
+  await assert.rejects(softDeleteCard(u.id, c.id), FORCED);
+  await assert.rejects(logPrice(u.id, c.id, 5), FORCED);
+  await assert.rejects(createCard(u.id, newCard({ name: "Nope", currentValue: 3 })), FORCED);
+  await assert.rejects(bulkUpdateCards(u.id, [c.id], { status: "sold" }), FORCED);
+  await assert.rejects(bulkSoftDeleteCards(u.id, [c.id]), FORCED);
+  await assert.rejects(createTransaction(u.id, { type: "buy", price: 1, transactionDate: "2026-01-01", cardId: c.id }), FORCED);
+  await assert.rejects(importCards(u.id, [{ name: "Imp" }]), FORCED);
+  await assert.rejects(bulkCreateCards(u.id, [{ name: "Bulk" }]), FORCED);
   forceCardEventFailure(false);
   const rows = await db.select().from(cards).where(eq(cards.userId, u.id));
   assert.equal(rows.length, 1);

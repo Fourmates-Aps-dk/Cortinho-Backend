@@ -94,20 +94,18 @@ type EventInput = {
   occurredAt?: Date;
 };
 
-const insertEvent = (tx: Tx | typeof db, e: EventInput) =>
-  tx
-    .insert(cardEvents)
-    .values({
-      cardId: e.cardId,
-      userId: e.userId,
-      type: e.type,
-      source: e.actor.source,
-      clientName: cleanName(e.actor.clientName),
-      changes: capChanges(e.changes),
-      note: e.note ?? null,
-      ...(e.occurredAt && { occurredAt: e.occurredAt }),
-    })
-    .returning();
+const eventRow = (e: EventInput) => ({
+  cardId: e.cardId,
+  userId: e.userId,
+  type: e.type,
+  source: e.actor.source,
+  clientName: cleanName(e.actor.clientName),
+  changes: capChanges(e.changes),
+  note: e.note ?? null,
+  ...(e.occurredAt && { occurredAt: e.occurredAt }),
+});
+
+const insertEvent = (tx: Tx | typeof db, e: EventInput) => tx.insert(cardEvents).values(eventRow(e)).returning();
 
 let failEvents = false;
 /** Test hook (NODE_ENV=test only): makes recordCardEvent throw, to prove writes and events roll back together. */
@@ -119,6 +117,13 @@ export function forceCardEventFailure(on: boolean): void {
 export async function recordCardEvent(tx: Tx | typeof db, e: EventInput): Promise<void> {
   if (failEvents && env.NODE_ENV === "test") throw new Error("forced card event failure");
   await insertEvent(tx, e);
+}
+
+/** One multi-row insert for bulk paths; same per-event capping/cleaning as recordCardEvent. */
+export async function recordCardEvents(tx: Tx | typeof db, events: EventInput[]): Promise<void> {
+  if (failEvents && env.NODE_ENV === "test") throw new Error("forced card event failure");
+  if (!events.length) return;
+  await tx.insert(cardEvents).values(events.map(eventRow));
 }
 
 const ownCard = async (userId: number, cardId: number) =>
