@@ -1,8 +1,9 @@
 import { db } from "../../db.js";
-import { transactions, platforms } from "../../drizzle/schema.js";
-import { eq, and, gte, lte, desc, count, SQL, inArray, sql } from "drizzle-orm";
+import { cards, transactions, platforms } from "../../drizzle/schema.js";
+import { eq, and, gte, lte, desc, count, isNull, SQL, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { patchSchema } from "../utils/schema.js";
+import { WEB, recordCardEvent, type Actor } from "./cardEventService.js";
 
 export const createTransactionSchema = z.object({
   cardId:          z.number().int().positive().optional(),
@@ -65,12 +66,27 @@ export async function getTransaction(userId: number, txId: number) {
   });
 }
 
-export async function createTransaction(userId: number, input: CreateTransactionInput) {
-  const [tx] = await db
-    .insert(transactions)
-    .values({ ...input, userId, price: String(input.price) } as any)
-    .returning();
-  return tx;
+export async function createTransaction(userId: number, input: CreateTransactionInput, actor: Actor = WEB) {
+  return db.transaction(async (tx) => {
+    const [row] = await tx
+      .insert(transactions)
+      .values({ ...input, userId, price: String(input.price) } as any)
+      .returning();
+
+    if (input.cardId !== undefined) {
+      const [owned] = await tx
+        .select({ id: cards.id })
+        .from(cards)
+        .where(and(eq(cards.id, input.cardId), eq(cards.userId, userId), isNull(cards.deletedAt)));
+      if (owned) {
+        await recordCardEvent(tx, {
+          cardId: owned.id, userId, type: "transaction", actor,
+          note: `${input.type} ${Number(input.price)} USD`,
+        });
+      }
+    }
+    return row;
+  });
 }
 
 export async function updateTransaction(userId: number, txId: number, input: Partial<CreateTransactionInput>) {

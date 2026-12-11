@@ -5,6 +5,7 @@ import { cache, CacheKey } from "../cache/index.js";
 import type { NewCard } from "../../drizzle/schema.js";
 import { z } from "zod";
 import { patchSchema } from "../utils/schema.js";
+import { WEB, diffCard, eventTypeFor, recordCardEvent, type Actor } from "./cardEventService.js";
 
 // ── Schemas ───────────────────────────────────────────────────
 
@@ -116,19 +117,24 @@ export async function getCard(userId: number, cardId: number) {
   });
 }
 
-export async function createCard(userId: number, input: CreateCardInput) {
-  const [card] = await db
-    .insert(cards)
-    .values({ ...input, userId } as NewCard)
-    .returning();
+export async function createCard(userId: number, input: CreateCardInput, actor: Actor = WEB) {
+  const card = await db.transaction(async (tx) => {
+    const [card] = await tx
+      .insert(cards)
+      .values({ ...input, userId } as NewCard)
+      .returning();
 
-  if (input.currentValue) {
-    await db.insert(priceHistory).values({
-      cardId: card.id,
-      value:  String(input.currentValue),
-      source: "manual",
-    });
-  }
+    if (input.currentValue) {
+      await tx.insert(priceHistory).values({
+        cardId: card.id,
+        value:  String(input.currentValue),
+        source: "manual",
+      });
+    }
+
+    await recordCardEvent(tx, { cardId: card.id, userId, type: "created", actor });
+    return card;
+  });
 
   await cache.del(CacheKey.userCards(userId));
   return card;
@@ -142,7 +148,7 @@ export interface BulkImportResult {
   errors:   Array<{ index: number; name?: string; message: string }>;
 }
 
-export async function bulkCreateCards(userId: number, rows: any[]): Promise<BulkImportResult> {
+export async function bulkCreateCards(userId: number, rows: any[], actor: Actor = WEB): Promise<BulkImportResult> {
   const validRows: NewCard[]  = [];
   const priceRows: { idx: number; value: string }[] = [];
   const errors: BulkImportResult["errors"] = [];
@@ -168,41 +174,56 @@ export async function bulkCreateCards(userId: number, rows: any[]): Promise<Bulk
   }
 
   if (validRows.length > 0) {
-    const inserted = await db.insert(cards).values(validRows as any[]).returning({ id: cards.id });
-    const priceInserts = priceRows.map((pr) => ({
-      cardId: inserted[pr.idx].id,
-      value:  pr.value,
-      source: "import" as const,
-    }));
-    if (priceInserts.length > 0) {
-      await db.insert(priceHistory).values(priceInserts);
-    }
+    await db.transaction(async (tx) => {
+      const inserted = await tx.insert(cards).values(validRows as any[]).returning({ id: cards.id });
+      const priceInserts = priceRows.map((pr) => ({
+        cardId: inserted[pr.idx].id,
+        value:  pr.value,
+        source: "import" as const,
+      }));
+      if (priceInserts.length > 0) {
+        await tx.insert(priceHistory).values(priceInserts);
+      }
+      for (const { id } of inserted) await recordCardEvent(tx, { cardId: id, userId, type: "created", actor });
+    });
     await cache.del(CacheKey.userCards(userId));
   }
 
   return { imported: validRows.length, failed: errors.length, errors };
 }
 
-export async function updateCard(userId: number, cardId: number, input: UpdateCardInput) {
-  const existing = await getCard(userId, cardId);
-  if (!existing) return null;
+export async function updateCard(userId: number, cardId: number, input: UpdateCardInput, actor: Actor = WEB) {
+  const updated = await db.transaction(async (tx) => {
+    // Lock the row so the diff below is against what this update actually overwrote
+    const [existing] = await tx
+      .select()
+      .from(cards)
+      .where(and(eq(cards.id, cardId), eq(cards.userId, userId), isNull(cards.deletedAt)))
+      .for("update");
+    if (!existing) return null;
 
-  const [updated] = await db
-    .update(cards)
-    // A new target re-arms the wishlist alert
-    .set({ ...input, ...(input.targetPrice !== undefined && { targetAlertedAt: null }), updatedAt: new Date() } as any)
-    .where(and(eq(cards.id, cardId), eq(cards.userId, userId)))
-    .returning();
+    const [updated] = await tx
+      .update(cards)
+      // A new target re-arms the wishlist alert
+      .set({ ...input, ...(input.targetPrice !== undefined && { targetAlertedAt: null }), updatedAt: new Date() } as any)
+      .where(and(eq(cards.id, cardId), eq(cards.userId, userId)))
+      .returning();
 
-  // Auto-log price history when value changes
-  const newValue = input.currentValue;
-  if (newValue !== undefined && String(newValue) !== existing.currentValue) {
-    await db.insert(priceHistory).values({
-      cardId,
-      value:  String(newValue),
-      source: "manual",
-    });
-  }
+    // Auto-log price history when value changes
+    const newValue = input.currentValue;
+    if (newValue !== undefined && String(newValue) !== existing.currentValue) {
+      await tx.insert(priceHistory).values({
+        cardId,
+        value:  String(newValue),
+        source: "manual",
+      });
+    }
+
+    const changes = diffCard(existing, updated);
+    if (changes) await recordCardEvent(tx, { cardId, userId, type: eventTypeFor(changes), actor, changes });
+    return updated;
+  });
+  if (!updated) return null;
 
   await Promise.all([
     cache.del(CacheKey.userCards(userId)),
@@ -212,33 +233,51 @@ export async function updateCard(userId: number, cardId: number, input: UpdateCa
   return updated;
 }
 
-export async function bulkUpdateCards(userId: number, ids: number[], patch: Pick<UpdateCardInput, "status" | "isPublic">) {
+export async function bulkUpdateCards(
+  userId: number, ids: number[], patch: Pick<UpdateCardInput, "status" | "isPublic">, actor: Actor = WEB,
+) {
   if (patch.status === undefined && patch.isPublic === undefined) return 0;
-  const rows = await db
-    .update(cards)
-    .set({ ...patch, updatedAt: new Date() })
-    .where(and(inArray(cards.id, ids), eq(cards.userId, userId), isNull(cards.deletedAt)))
-    .returning({ id: cards.id });
+  const count = await db.transaction(async (tx) => {
+    const where = and(inArray(cards.id, ids), eq(cards.userId, userId), isNull(cards.deletedAt));
+    // Ordered locks: concurrent bulk updates over overlapping ids can't deadlock
+    const before = new Map(
+      (await tx.select().from(cards).where(where).orderBy(cards.id).for("update")).map((c) => [c.id, c]),
+    );
+    const rows = await tx.update(cards).set({ ...patch, updatedAt: new Date() }).where(where).returning();
+    for (const after of rows) {
+      const changes = diffCard(before.get(after.id)!, after);
+      if (changes) await recordCardEvent(tx, { cardId: after.id, userId, type: eventTypeFor(changes), actor, changes });
+    }
+    return rows.length;
+  });
   await cache.del(CacheKey.userCards(userId));
-  return rows.length;
+  return count;
 }
 
-export async function bulkSoftDeleteCards(userId: number, ids: number[]) {
-  const rows = await db
-    .update(cards)
-    .set({ deletedAt: new Date(), updatedAt: new Date() })
-    .where(and(inArray(cards.id, ids), eq(cards.userId, userId), isNull(cards.deletedAt)))
-    .returning({ id: cards.id });
+export async function bulkSoftDeleteCards(userId: number, ids: number[], actor: Actor = WEB) {
+  const count = await db.transaction(async (tx) => {
+    const rows = await tx
+      .update(cards)
+      .set({ deletedAt: new Date(), updatedAt: new Date() })
+      .where(and(inArray(cards.id, ids), eq(cards.userId, userId), isNull(cards.deletedAt)))
+      .returning({ id: cards.id });
+    for (const { id } of rows) await recordCardEvent(tx, { cardId: id, userId, type: "deleted", actor });
+    return rows.length;
+  });
   await cache.del(CacheKey.userCards(userId));
-  return rows.length;
+  return count;
 }
 
-export async function softDeleteCard(userId: number, cardId: number): Promise<boolean> {
-  const [result] = await db
-    .update(cards)
-    .set({ deletedAt: new Date(), updatedAt: new Date() })
-    .where(and(eq(cards.id, cardId), eq(cards.userId, userId), isNull(cards.deletedAt)))
-    .returning({ id: cards.id });
+export async function softDeleteCard(userId: number, cardId: number, actor: Actor = WEB): Promise<boolean> {
+  const result = await db.transaction(async (tx) => {
+    const [result] = await tx
+      .update(cards)
+      .set({ deletedAt: new Date(), updatedAt: new Date() })
+      .where(and(eq(cards.id, cardId), eq(cards.userId, userId), isNull(cards.deletedAt)))
+      .returning({ id: cards.id });
+    if (result) await recordCardEvent(tx, { cardId, userId, type: "deleted", actor });
+    return result;
+  });
 
   if (!result) return false;
 
@@ -259,19 +298,35 @@ export async function getPriceHistory(userId: number, cardId: number) {
   });
 }
 
-export async function logPrice(userId: number, cardId: number, value: number, source = "manual", note?: string) {
-  const card = await getCard(userId, cardId);
-  if (!card) return null;
+export async function logPrice(
+  userId: number, cardId: number, value: number, source = "manual", note?: string, actor: Actor = WEB,
+) {
+  const entry = await db.transaction(async (tx) => {
+    const [card] = await tx
+      .select({ currentValue: cards.currentValue })
+      .from(cards)
+      .where(and(eq(cards.id, cardId), eq(cards.userId, userId), isNull(cards.deletedAt)))
+      .for("update");
+    if (!card) return null;
 
-  const [entry] = await db
-    .insert(priceHistory)
-    .values({ cardId, value: String(value), source, note })
-    .returning();
+    const [entry] = await tx
+      .insert(priceHistory)
+      .values({ cardId, value: String(value), source, note })
+      .returning();
 
-  // Update card's current_value to latest price
-  await db.update(cards)
-    .set({ currentValue: String(value), priceSource: source, updatedAt: new Date() })
-    .where(eq(cards.id, cardId));
+    // Update card's current_value to latest price
+    const [after] = await tx.update(cards)
+      .set({ currentValue: String(value), priceSource: source, updatedAt: new Date() })
+      .where(eq(cards.id, cardId))
+      .returning({ currentValue: cards.currentValue });
+
+    await recordCardEvent(tx, {
+      cardId, userId, type: "price_logged", actor, note: note ?? null,
+      changes: { currentValue: { from: card.currentValue, to: after.currentValue } },
+    });
+    return entry;
+  });
+  if (!entry) return null;
 
   await cache.del(CacheKey.cardDetail(cardId));
   return entry;

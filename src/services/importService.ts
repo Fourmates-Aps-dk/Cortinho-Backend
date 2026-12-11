@@ -1,6 +1,7 @@
 import { db } from "../../db.js";
 import { cards, priceHistory } from "../../drizzle/schema.js";
 import { z } from "zod";
+import { recordCardEvent, type Actor } from "./cardEventService.js";
 
 const rowSchema = z.object({
   name:          z.string().min(1).max(256),
@@ -35,7 +36,9 @@ export interface ImportResult {
   errors:   { row: number; reason: string }[];
 }
 
-export async function importCards(userId: number, rawRows: Record<string, unknown>[]): Promise<ImportResult> {
+export async function importCards(userId: number, rawRows: Record<string, unknown>[],
+  actor: Actor = { source: "import" },
+): Promise<ImportResult> {
   const result: ImportResult = { imported: 0, skipped: 0, errors: [] };
   const validRows: { card: any; currentValue?: number }[] = [];
 
@@ -74,6 +77,7 @@ export async function importCards(userId: number, rawRows: Record<string, unknow
         });
       }
 
+      await recordCardEvent(tx, { cardId: inserted.id, userId, type: "created", actor });
       result.imported++;
     }
   });

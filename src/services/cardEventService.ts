@@ -1,6 +1,7 @@
 import { and, count, desc, eq, isNull } from "drizzle-orm";
 import { db } from "../../db.js";
 import { cardEvents, cards, type Card } from "../../drizzle/schema.js";
+import { env } from "../config/env.js";
 import { ValidationError } from "../middleware/errorHandler.js";
 import { cleanName } from "../utils/cleanName.js";
 
@@ -108,7 +109,15 @@ const insertEvent = (tx: Tx | typeof db, e: EventInput) =>
     })
     .returning();
 
+let failEvents = false;
+/** Test hook (NODE_ENV=test only): makes recordCardEvent throw, to prove writes and events roll back together. */
+export function forceCardEventFailure(on: boolean): void {
+  if (env.NODE_ENV !== "test") throw new Error("forceCardEventFailure is test-only");
+  failEvents = on;
+}
+
 export async function recordCardEvent(tx: Tx | typeof db, e: EventInput): Promise<void> {
+  if (failEvents && env.NODE_ENV === "test") throw new Error("forced card event failure");
   await insertEvent(tx, e);
 }
 

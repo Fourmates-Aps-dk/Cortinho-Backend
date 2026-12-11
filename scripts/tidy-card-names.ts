@@ -4,7 +4,7 @@ import "../src/config/env.js";
 import { tidyCards } from "../src/services/tidyService.js";
 
 const apply = process.argv.includes("--apply");
-tidyCards({ apply }).then((changes) => {
+tidyCards({ apply, actor: { source: "system" } }).then((changes) => {
   for (const c of changes) console.log(`#${c.id} ${JSON.stringify(c.name)} →`, JSON.stringify(c.patch));
   console.log(apply ? `applied ${changes.length}` : "dry run — pass --apply to save");
   process.exit(0);
