@@ -182,3 +182,12 @@ test("write isolation: user B cannot touch user A's sealed products or transacti
   assert.equal((await db.select().from(sealedPriceHistory)).length, 0);
   assert.equal((await db.select().from(transactions).where(eq(transactions.id, t.id)))[0].price, "12.50");
 });
+
+test("mark_notifications_read with an empty ids list changes nothing", async () => {
+  const a = await makeUser();
+  await db.insert(notifications).values([{ userId: a.id, type: "test", title: "t" }, { userId: a.id, type: "test", title: "t2" }]);
+  const ctx = await ctxFor(a.id, [...FULL]);
+  assert.equal(errCode(await call(ctx, "mark_notifications_read", { ids: [] })), "invalid_args");
+  const rows = await db.select().from(notifications).where(eq(notifications.userId, a.id));
+  assert.ok(rows.every((n) => n.readAt == null));
+});
