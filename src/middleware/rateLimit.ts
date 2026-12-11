@@ -167,8 +167,12 @@ const preauth = (name: string, opts: Partial<Options> = {}) => limit(name, {
   skip:             () => !limitsEnforced(),
   ...opts,
 });
-// /mcp counts only failed requests (status >= 400, the library's default notion of success): hosted clients such as
-// Claude.ai share egress IPs across many users, and authenticated traffic is governed by the per-connection/user limits.
-export const mcpPreauthLimiter = preauth("mcpPreauth", { skipSuccessfulRequests: true });
+// /mcp counts only authentication failures (400/401): hosted clients such as Claude.ai share egress IPs across many
+// users, so another user's 403 (blocked grant, not on the allowlist) or a tool-level outcome must not lock them out.
+// Authenticated traffic is governed by the per-connection/user limits.
+export const mcpPreauthLimiter = preauth("mcpPreauth", {
+  skipSuccessfulRequests: true,
+  requestWasSuccessful: (_req, res) => res.statusCode !== 401 && res.statusCode !== 400,
+});
 // Discovery routes are only hit when a client connects, so a plain per-IP count is fine.
 export const mcpDiscoveryLimiter = preauth("mcpDiscovery");

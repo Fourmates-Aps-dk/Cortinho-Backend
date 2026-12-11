@@ -219,6 +219,19 @@ test("successful authenticated /mcp calls from one IP are not pre-auth limited",
   }
 });
 
+test("repeated 403s (non-allowlisted user) from one IP never trip the pre-auth limiter", async () => {
+  const u = await makeUser();
+  const verifier: McpTokenVerifier = async () => ({ clerkUserId: u.clerkId, clientId: "client_x", issuedAt: new Date() });
+  const app = await startApp({ mcpVerifier: verifier });
+  try {
+    await withEnv({ ...MCP_ON, MCP_ALLOWED_USERS: "999999" }, async () => {
+      for (let i = 0; i < 8; i++) assert.equal((await mcpPost(app.url, { authorization: "Bearer ok" })).status, 403); // max is 3
+    });
+  } finally {
+    await app.close();
+  }
+});
+
 test("bad-token requests to /mcp are limited per IP (the last of max+1 is a 429 envelope)", async () => {
   const verifier: McpTokenVerifier = async () => { throw new McpAuthError("invalid", "invalid"); };
   const app = await startApp({ mcpVerifier: verifier });
