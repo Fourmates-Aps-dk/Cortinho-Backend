@@ -49,6 +49,7 @@ router.get("/:id", validate(idParamSchema, "params"), asyncHandler(async (req, r
 // POST /v1/transactions
 router.post("/", validate(createTransactionSchema), asyncHandler(async (req, res) => {
   const tx = await createTransaction(req.dbUserId!, req.body);
+  if (!tx) return sendError(res, 404, ErrorCode.NOT_FOUND, "Card not found", req.requestId);
   sendSuccess(res, tx, 201, req.requestId);
 }));
 
@@ -58,7 +59,7 @@ router.patch("/:id",
   validate(updateTransactionSchema),
   asyncHandler(async (req, res) => {
     const tx = await updateTransaction(req.dbUserId!, (req.params as any).id, req.body);
-    if (!tx) return sendError(res, 404, ErrorCode.NOT_FOUND, "Transaction not found", req.requestId);
+    if (!tx) return sendError(res, 404, ErrorCode.NOT_FOUND, "Transaction or card not found", req.requestId);
     sendSuccess(res, tx, 200, req.requestId);
   })
 );

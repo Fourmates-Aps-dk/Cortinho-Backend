@@ -3,7 +3,8 @@ import { cards, transactions, platforms } from "../../drizzle/schema.js";
 import { eq, and, gte, lte, desc, count, isNull, SQL, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { patchSchema } from "../utils/schema.js";
-import { WEB, recordCardEvent, type Actor } from "./cardEventService.js";
+import { WEB, recordCardEvent, type Actor, type Tx } from "./cardEventService.js";
+import { invalidateCard, updateCardInTx } from "./cardService.js";
 
 export const createTransactionSchema = z.object({
   cardId:          z.number().int().positive().optional(),
@@ -32,6 +33,20 @@ export const listTransactionsSchema = z.object({
 export type CreateTransactionInput = z.infer<typeof createTransactionSchema>;
 export type ListTransactionsInput  = z.infer<typeof listTransactionsSchema>;
 
+const CARD_COLS = { id: true, name: true, setName: true, imageUrl: true } as const;
+
+// Embed the card only when it belongs to the transaction's owner, so a mis-linked row can't show someone else's card.
+const ownCardOnly = (userId: number) => ({ columns: CARD_COLS, where: eq(cards.userId, userId) });
+
+/** The caller's live card, locked when the caller is about to change it. null = missing, deleted or someone else's. */
+async function ownedCard(tx: Tx, userId: number, cardId: number, lock = false) {
+  const q = tx
+    .select({ id: cards.id })
+    .from(cards)
+    .where(and(eq(cards.id, cardId), eq(cards.userId, userId), isNull(cards.deletedAt)));
+  return (await (lock ? q.for("update") : q))[0] ?? null;
+}
+
 export async function listTransactions(userId: number, input: ListTransactionsInput) {
   const conditions: SQL[] = [eq(transactions.userId, userId)];
 
@@ -50,7 +65,7 @@ export async function listTransactions(userId: number, input: ListTransactionsIn
       limit:   input.pageSize,
       offset,
       orderBy: desc(transactions.transactionDate),
-      with:    { card: { columns: { id: true, name: true, setName: true, imageUrl: true } } },
+      with:    { card: ownCardOnly(userId) },
     }),
     db.select({ total: count() }).from(transactions).where(where),
   ]);
@@ -62,40 +77,51 @@ export async function listTransactions(userId: number, input: ListTransactionsIn
 export async function getTransaction(userId: number, txId: number) {
   return db.query.transactions.findFirst({
     where: and(eq(transactions.id, txId), eq(transactions.userId, userId)),
-    with:  { card: { columns: { id: true, name: true, setName: true, imageUrl: true } } },
+    with:  { card: ownCardOnly(userId) },
   });
 }
 
-export async function createTransaction(userId: number, input: CreateTransactionInput, actor: Actor = WEB) {
-  return db.transaction(async (tx) => {
+/**
+ * Records a transaction. Returns null when cardId isn't one of the user's live cards (nothing is written).
+ * markCardSold sets that card to sold in the same database transaction, so it's all or nothing.
+ */
+export async function createTransaction(
+  userId: number, input: CreateTransactionInput, actor: Actor = WEB, opts: { markCardSold?: boolean } = {},
+) {
+  const row = await db.transaction(async (tx) => {
+    if (input.cardId !== undefined && !(await ownedCard(tx, userId, input.cardId, opts.markCardSold))) return null;
+
     const [row] = await tx
       .insert(transactions)
       .values({ ...input, userId, price: String(input.price) } as any)
       .returning();
 
     if (input.cardId !== undefined) {
-      const [owned] = await tx
-        .select({ id: cards.id })
-        .from(cards)
-        .where(and(eq(cards.id, input.cardId), eq(cards.userId, userId), isNull(cards.deletedAt)));
-      if (owned) {
-        await recordCardEvent(tx, {
-          cardId: owned.id, userId, type: "transaction", actor,
-          note: `${input.type} ${Number(input.price)} USD`,
-        });
+      if (opts.markCardSold && !(await updateCardInTx(tx, userId, input.cardId, { status: "sold" }, actor))) {
+        throw new Error("card vanished while marking it sold"); // rolls the whole sale back
       }
+      await recordCardEvent(tx, {
+        cardId: input.cardId, userId, type: "transaction", actor,
+        note: `${input.type} ${Number(input.price)} USD`,
+      });
     }
     return row;
   });
+  if (row && opts.markCardSold && row.cardId) await invalidateCard(userId, row.cardId);
+  return row;
 }
 
+/** Returns null when the transaction isn't the user's, or cardId isn't one of the user's live cards. */
 export async function updateTransaction(userId: number, txId: number, input: Partial<CreateTransactionInput>) {
-  const [tx] = await db
-    .update(transactions)
-    .set({ ...input, ...(input.price !== undefined && { price: String(input.price) }), updatedAt: new Date() } as any)
-    .where(and(eq(transactions.id, txId), eq(transactions.userId, userId)))
-    .returning();
-  return tx ?? null;
+  return db.transaction(async (tx) => {
+    if (input.cardId !== undefined && !(await ownedCard(tx, userId, input.cardId))) return null;
+    const [row] = await tx
+      .update(transactions)
+      .set({ ...input, ...(input.price !== undefined && { price: String(input.price) }), updatedAt: new Date() } as any)
+      .where(and(eq(transactions.id, txId), eq(transactions.userId, userId)))
+      .returning();
+    return row ?? null;
+  });
 }
 
 export async function deleteTransaction(userId: number, txId: number): Promise<boolean> {
@@ -143,7 +169,7 @@ export async function exportTransactionsCsv(userId: number, year: number): Promi
   const allTx = await db.query.transactions.findMany({
     where: eq(transactions.userId, userId),
     orderBy: [desc(transactions.transactionDate)],
-    with: { card: { columns: { id: true, name: true, setName: true } } },
+    with: { card: ownCardOnly(userId) },
   });
 
   const matches = matchFifo(allTx);

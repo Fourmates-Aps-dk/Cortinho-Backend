@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { getCard, updateCard } from "../../services/cardService.js";
+import { getCard } from "../../services/cardService.js";
 import {
   createTransaction, createTransactionSchema, getTransaction, getTransactionSummary, listTransactions, listTransactionsSchema,
   updateTransaction, updateTransactionSchema,
@@ -61,9 +61,7 @@ export const transactionTools = [
       if (markCardSold && (input.type !== "sell" || input.cardId === undefined)) {
         return toolError("markCardSold needs type 'sell' and a cardId.", "invalid_args");
       }
-      // The service writes the transaction even for someone else's card, so check ownership first.
-      if (input.cardId !== undefined && !(await getCard(ctx.dbUserId, input.cardId))) return notFound("Card", input.cardId);
-      const price = Math.round(input.price * 100) / 100; // numeric(12,2)
+      const price = Math.round(input.price * 100) / 100; // numeric(12,2); compare and store the same value
       if (!allowDuplicate) {
         const dup = await findRecentDuplicate(ctx, "create_transaction", async (t) => {
           if (typeof t.transactionId !== "number") return null;
@@ -73,14 +71,21 @@ export const transactionTools = [
         });
         if (dup) {
           const x = (await getTransaction(ctx.dbUserId, dup.id))!;
+          // The first call may not have asked for markCardSold (or its card change may have been undone since).
+          const card = markCardSold ? await getCard(ctx.dbUserId, input.cardId!) : null;
+          const notSold = !!card && card.status !== "sold";
           return ok(
-            { transaction: toOutput(x, ["price"]), currency: currencyOf(ctx), duplicateOf: dup.id, targetIds: { transactionId: dup.id, cardId: x.cardId } },
-            dupSummary("create", "transaction", dup.at),
+            {
+              transaction: toOutput(x, ["price"]), currency: currencyOf(ctx), duplicateOf: dup.id,
+              ...(card && { cardStatus: card.status }), targetIds: { transactionId: dup.id, cardId: x.cardId },
+            },
+            dupSummary("create", "transaction", dup.at)
+              + (notSold ? " The card was NOT marked sold: call update_card with status 'sold' to do that." : ""),
           );
         }
       }
-      const tx = await createTransaction(ctx.dbUserId, input, mcpActor(ctx));
-      if (markCardSold) await updateCard(ctx.dbUserId, input.cardId!, { status: "sold" }, mcpActor(ctx));
+      const tx = await createTransaction(ctx.dbUserId, { ...input, price }, mcpActor(ctx), { markCardSold });
+      if (!tx) return notFound("Card", input.cardId!);
       return ok(
         {
           transaction: toOutput(tx, ["price"]), currency: currencyOf(ctx), ...(markCardSold && { cardStatus: "sold" }),
@@ -96,9 +101,8 @@ export const transactionTools = [
     input: updateTransactionSchema.extend({ transactionId: z.number().int().positive() }),
     policy: WRITE,
     run: async (ctx, { transactionId, ...patch }) => {
-      if (patch.cardId !== undefined && !(await getCard(ctx.dbUserId, patch.cardId))) return notFound("Card", patch.cardId);
       const tx = await updateTransaction(ctx.dbUserId, transactionId, patch);
-      if (!tx) return notFound("Transaction", transactionId);
+      if (!tx) return notFound("Transaction or card", transactionId);
       return ok(
         { transaction: toOutput(tx, ["price"]), currency: currencyOf(ctx), targetIds: { transactionId, cardId: tx.cardId } },
         `Updated transaction ${transactionId}.`,

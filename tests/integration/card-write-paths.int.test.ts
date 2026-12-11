@@ -155,13 +155,13 @@ test("createTransaction with cardId writes transaction", async () => {
   await createTransaction(u.id, { ...base, type: "buy", cardId: c.id });
   await createTransaction(u.id, { ...base, type: "sell", price: 40, cardId: c.id });
   await createTransaction(u.id, { ...base, type: "buy" });
-  await createTransaction(u.id, { ...base, type: "buy", cardId: foreign.id });
+  assert.equal(await createTransaction(u.id, { ...base, type: "buy", cardId: foreign.id }), null); // not theirs: refused
   const ev = await events();
   assert.deepEqual(ev.map((e) => [e.cardId, e.type, e.source, e.note]), [
     [c.id, "transaction", "web", "buy 12.5 USD"],
     [c.id, "transaction", "web", "sell 40 USD"],
   ]);
-  assert.equal((await db.select().from(transactions)).length, 4);
+  assert.equal((await db.select().from(transactions)).length, 3);
 });
 
 test("event and change roll back together", async () => {
