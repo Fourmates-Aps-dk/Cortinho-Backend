@@ -41,6 +41,7 @@ async function getEbayToken(): Promise<string> {
       "Content-Type": "application/x-www-form-urlencoded",
     },
     body: "grant_type=client_credentials&scope=https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope",
+    signal: AbortSignal.timeout(15_000),
   });
 
   const data = (await res.json()) as any;
@@ -448,6 +449,7 @@ export async function parseEbayListing(url: string): Promise<ListingImport> {
       "X-EBAY-C-MARKETPLACE-ID": "EBAY_US",
       "Content-Type":            "application/json",
     },
+    signal: AbortSignal.timeout(15_000),
   });
 
   if (!res.ok) {

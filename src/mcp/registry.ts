@@ -16,6 +16,7 @@ import { checkCallLimits } from "./limits.js";
 import { missingPermissions, type Grant } from "./grants.js";
 import type { Permission } from "./types.js";
 import { cardTools } from "./tools/cards.js";
+import { lookupTools } from "./tools/lookups.js";
 import { notificationTools } from "./tools/notifications.js";
 import { profileTools } from "./tools/profile.js";
 import { sealedTools } from "./tools/sealed.js";
@@ -129,7 +130,7 @@ export function __testTimeoutMs(ms: number): void {
 
 /** Every registered tool. Later tasks add each tools/*.ts array here. */
 export function allTools(): ToolDef[] {
-  return [...cardTools, ...sealedTools, ...transactionTools, ...statsTools, ...profileTools, ...notificationTools, ...timelineTools, ...testTools];
+  return [...cardTools, ...sealedTools, ...transactionTools, ...statsTools, ...profileTools, ...notificationTools, ...timelineTools, ...lookupTools, ...testTools];
 }
 
 export function findTool(name: string): ToolDef {
