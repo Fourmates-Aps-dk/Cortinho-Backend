@@ -3,7 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { db } from "../../../db.js";
 import { sealedPriceHistory } from "../../../drizzle/schema.js";
 import {
-  createSealed, createSealedSchema, getSealed, getSealedPriceHistory, listSealed, listSealedSchema, logSealedPrice, updateSealed, updateSealedSchema,
+  createSealed, createSealedSchema, getSealed, getSealedPriceHistory, listSealed, listSealedSchema, logSealedPrice, softDeleteSealed, updateSealed, updateSealedSchema,
 } from "../../services/sealedService.js";
 import { dupSummary, findRecentDuplicate, nullEq } from "../duplicates.js";
 import { currencyOf, defineTool, ok, toOutput } from "../registry.js";
@@ -119,6 +119,16 @@ export const sealedTools = [
         { price: toOutput(price, ["value"]), currency: currencyOf(ctx), targetIds: { sealedId, sealedPriceHistoryId: price.id } },
         `Logged price for sealed product ${sealedId}.`,
       );
+    },
+  }),
+  defineTool({
+    name: "delete_sealed",
+    description: `Soft-delete one sealed product: it moves to the bin and disappears from lists.`,
+    input: z.object({ sealedId }),
+    policy: { permissions: ["delete" as const], destructive: true },
+    run: async (ctx, { sealedId }) => {
+      if (!(await softDeleteSealed(ctx.dbUserId, sealedId))) return notFound("Sealed product", sealedId);
+      return ok({ sealedId, deleted: true, targetIds: { sealedId } }, `Moved sealed product ${sealedId} to the bin.`);
     },
   }),
 ];

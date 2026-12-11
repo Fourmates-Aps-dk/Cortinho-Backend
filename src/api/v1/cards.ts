@@ -48,7 +48,7 @@ router.patch(
   validate(z.object({ ids: idsSchema, patch: updateCardSchema.pick({ status: true, isPublic: true }) })),
   asyncHandler(async (req, res) => {
     const updated = await bulkUpdateCards(req.dbUserId!, req.body.ids, req.body.patch);
-    sendSuccess(res, { updated }, 200, req.requestId);
+    sendSuccess(res, { updated: updated.length }, 200, req.requestId);
   })
 );
 
@@ -58,7 +58,7 @@ router.post(
   validate(z.object({ ids: idsSchema })),
   asyncHandler(async (req, res) => {
     const deleted = await bulkSoftDeleteCards(req.dbUserId!, req.body.ids);
-    sendSuccess(res, { deleted }, 200, req.requestId);
+    sendSuccess(res, { deleted: deleted.length }, 200, req.requestId);
   })
 );
 

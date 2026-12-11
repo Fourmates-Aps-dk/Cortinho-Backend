@@ -87,7 +87,7 @@ test("bulkUpdateCards writes one event per updated card", async () => {
   const same = await makeCard(u.id, { status: "for_sale" });
   const foreign = await makeCard(other.id);
   const n = await bulkUpdateCards(u.id, [a.id, b.id, same.id, foreign.id], { status: "for_sale" });
-  assert.equal(n, 3);
+  assert.deepEqual(n, [a.id, b.id, same.id]);
   const ev = await events();
   assert.deepEqual(ev.map((e) => [e.cardId, e.type, e.source]), [[a.id, "status_changed", "web"], [b.id, "status_changed", "web"]]);
 });
@@ -107,9 +107,9 @@ test("bulkSoftDeleteCards writes one per card", async () => {
   const a = await makeCard(u.id);
   const b = await makeCard(u.id);
   const foreign = await makeCard(other.id);
-  assert.equal(await bulkSoftDeleteCards(u.id, [a.id, b.id, foreign.id]), 2);
+  assert.deepEqual(await bulkSoftDeleteCards(u.id, [a.id, b.id, foreign.id]), [a.id, b.id]);
   assert.deepEqual((await events()).map((e) => [e.cardId, e.type]), [[a.id, "deleted"], [b.id, "deleted"]]);
-  assert.equal(await bulkSoftDeleteCards(u.id, [a.id, b.id]), 0);
+  assert.deepEqual(await bulkSoftDeleteCards(u.id, [a.id, b.id]), []);
   assert.equal((await events()).length, 2);
 });
 

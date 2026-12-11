@@ -238,9 +238,9 @@ export async function updateCard(userId: number, cardId: number, input: UpdateCa
 
 export async function bulkUpdateCards(
   userId: number, ids: number[], patch: Pick<UpdateCardInput, "status" | "isPublic">, actor: Actor = WEB,
-) {
-  if (patch.status === undefined && patch.isPublic === undefined) return 0;
-  const count = await db.transaction(async (tx) => {
+): Promise<number[]> {
+  if (patch.status === undefined && patch.isPublic === undefined) return [];
+  const updatedIds = await db.transaction(async (tx) => {
     const where = and(inArray(cards.id, ids), eq(cards.userId, userId), isNull(cards.deletedAt));
     // Ordered locks: concurrent bulk updates over overlapping ids can't deadlock
     const before = new Map(
@@ -252,14 +252,14 @@ export async function bulkUpdateCards(
       return changes ? [{ cardId: after.id, userId, type: eventTypeFor(changes), actor, changes }] : [];
     });
     await recordCardEvents(tx, events);
-    return rows.length;
+    return rows.map((r) => r.id);
   });
   await cache.del(CacheKey.userCards(userId));
-  return count;
+  return updatedIds;
 }
 
-export async function bulkSoftDeleteCards(userId: number, ids: number[], actor: Actor = WEB) {
-  const count = await db.transaction(async (tx) => {
+export async function bulkSoftDeleteCards(userId: number, ids: number[], actor: Actor = WEB): Promise<number[]> {
+  const deletedIds = await db.transaction(async (tx) => {
     const where = and(inArray(cards.id, ids), eq(cards.userId, userId), isNull(cards.deletedAt));
     // Ordered locks: concurrent bulk writes over overlapping ids can't deadlock
     await tx.select({ id: cards.id }).from(cards).where(where).orderBy(cards.id).for("update");
@@ -269,10 +269,10 @@ export async function bulkSoftDeleteCards(userId: number, ids: number[], actor: 
       .where(where)
       .returning({ id: cards.id });
     await recordCardEvents(tx, rows.map(({ id }) => ({ cardId: id, userId, type: "deleted" as const, actor })));
-    return rows.length;
+    return rows.map((r) => r.id);
   });
   await cache.del(CacheKey.userCards(userId));
-  return count;
+  return deletedIds;
 }
 
 export async function softDeleteCard(userId: number, cardId: number, actor: Actor = WEB): Promise<boolean> {

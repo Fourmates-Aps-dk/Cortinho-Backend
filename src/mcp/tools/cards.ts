@@ -3,13 +3,15 @@ import { and, eq } from "drizzle-orm";
 import { db } from "../../../db.js";
 import { priceHistory } from "../../../drizzle/schema.js";
 import {
-  createCard, createCardSchema, getCard, getPriceHistory, listCards, listCardsSchema, logPrice, updateCard, updateCardSchema,
+  bulkSoftDeleteCards, bulkUpdateCards, createCard, createCardSchema, getCard, getPriceHistory, listCards, listCardsSchema, logPrice,
+  softDeleteCard, updateCard, updateCardSchema,
 } from "../../services/cardService.js";
 import { dupSummary, findRecentDuplicate, nullEq } from "../duplicates.js";
 import { currencyOf, defineTool, mcpActor, ok, toOutput, toolError } from "../registry.js";
 
 const READ = { permissions: ["read" as const], destructive: false };
 const WRITE = { permissions: ["write" as const], destructive: false };
+const DELETE = { permissions: ["delete" as const], destructive: true };
 const IN_HISTORY = "The change shows in the card's history.";
 const MONEY_NOTE = "Money is in USD as numbers; currency.display is the user's preferred display currency (no conversion applied).";
 const CARD_MONEY = ["purchasePrice", "currentValue", "targetPrice", "marketPrice"];
@@ -19,6 +21,19 @@ export const notFound = (entity: string, id: number) => toolError(`${entity} ${i
 const cardView = (ctx: Parameters<typeof currencyOf>[0], card: Record<string, any>) => ({ card: toOutput(card, CARD_MONEY), currency: currencyOf(ctx) });
 
 const cardId = z.number().int().positive();
+const bulkIds = z.array(cardId).min(1).max(50);
+const bulkPatch = updateCardSchema.pick({ status: true, isPublic: true })
+  .refine((p) => p.status !== undefined || p.isPublic !== undefined, "patch needs status or isPublic");
+
+/** Per-item results in input order (ids deduplicated first); foreign, missing and deleted ids look identical. */
+function bulkResult(ids: number[], okIds: number[], summary: (n: number, total: number) => string) {
+  const done = new Set(okIds);
+  const results = ids.map((id) => (done.has(id) ? { id, ok: true as const } : { id, ok: false as const, error: "not_found" }));
+  return ok(
+    { requested: ids.length, succeeded: okIds.length, results, targetIds: { cardIds: ids.filter((id) => done.has(id)) } },
+    summary(okIds.length, ids.length),
+  );
+}
 
 export const cardTools = [
   defineTool({
@@ -149,6 +164,36 @@ export const cardTools = [
         { price: toOutput(price, ["value"]), currency: currencyOf(ctx), targetIds: { cardId, priceHistoryId: price.id } },
         `Logged price for card ${cardId}.`,
       );
+    },
+  }),
+  defineTool({
+    name: "delete_card",
+    description: `Soft-delete one card: it moves to the bin and disappears from lists, and the card's history records it. ${IN_HISTORY}`,
+    input: z.object({ cardId }),
+    policy: DELETE,
+    run: async (ctx, { cardId }) => {
+      if (!(await softDeleteCard(ctx.dbUserId, cardId, mcpActor(ctx)))) return notFound("Card", cardId);
+      return ok({ cardId, deleted: true, targetIds: { cardId } }, `Moved card ${cardId} to the bin.`);
+    },
+  }),
+  defineTool({
+    name: "bulk_update_cards",
+    description: `Set status and/or isPublic on up to 50 cards at once. Returns { requested, succeeded, results: [{ id, ok } | { id, ok: false, error: "not_found" }] } in input order; each changed card gets a history entry.`,
+    input: z.object({ cardIds: bulkIds, patch: bulkPatch }),
+    policy: WRITE,
+    run: async (ctx, { cardIds, patch }) => {
+      const ids = [...new Set(cardIds)];
+      return bulkResult(ids, await bulkUpdateCards(ctx.dbUserId, ids, patch, mcpActor(ctx)), (n, t) => `Updated ${n} of ${t} cards.`);
+    },
+  }),
+  defineTool({
+    name: "bulk_delete_cards",
+    description: `Soft-delete up to 50 cards at once: they move to the bin and each card's history records it. Returns { requested, succeeded, results: [{ id, ok } | { id, ok: false, error: "not_found" }] } in input order.`,
+    input: z.object({ cardIds: bulkIds }),
+    policy: DELETE,
+    run: async (ctx, { cardIds }) => {
+      const ids = [...new Set(cardIds)];
+      return bulkResult(ids, await bulkSoftDeleteCards(ctx.dbUserId, ids, mcpActor(ctx)), (n, t) => `Moved ${n} of ${t} cards to the bin.`);
     },
   }),
 ];
