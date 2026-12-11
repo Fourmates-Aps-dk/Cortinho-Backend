@@ -16,7 +16,11 @@
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1077.0",
     "@aws-sdk/s3-request-presigner": "^3.1077.0",
+    "@clerk/backend": "3.38.0",
+    "@clerk/express": "2.1.107",
+    "@clerk/mcp-tools": "1.0.0",
     "@google/generative-ai": "^0.24.1",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@sentry/node": "^11.10.0",
     "cors": "^2.8.6",
     "dotenv": "^17.4.2",

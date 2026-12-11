@@ -44,6 +44,19 @@ const envSchema = z.object({
   CRON_SECRET:         z.string().min(32).optional(), // shared secret for POST /internal/price-snapshot
   SENTRY_DSN:          z.string().url().optional(), // error tracking; disabled when unset
   PARSE_CGC_SCRAPER_ID: z.string().default("139b9b93-f52f-4c61-824f-4b9e918d0aa1"),
+
+  // MCP server (/mcp). Off unless MCP_ENABLED=true; then the three required vars below must be set.
+  MCP_ENABLED:         z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
+  MCP_RESOURCE_URL:    z.string().url().optional(),  // canonical /mcp URL; also the required token audience
+  MCP_ALLOWED_ORIGINS: z.string().default("https://claude.ai,https://chatgpt.com"),
+  MCP_ALLOWED_USERS:   z.string().regex(/^\s*\d+(\s*,\s*\d+)*\s*$/, "comma-separated numeric user ids").optional(),
+  CLERK_SECRET_KEY:      z.string().min(1).optional(),
+  CLERK_PUBLISHABLE_KEY: z.string().min(1).optional(),
+}).superRefine((e, ctx) => {
+  if (!e.MCP_ENABLED) return;
+  for (const k of ["MCP_RESOURCE_URL", "CLERK_SECRET_KEY", "CLERK_PUBLISHABLE_KEY"] as const) {
+    if (!e[k]) ctx.addIssue({ code: "custom", path: [k], message: `${k} is required when MCP_ENABLED=true` });
+  }
 });
 
 export type Env = z.infer<typeof envSchema>;
