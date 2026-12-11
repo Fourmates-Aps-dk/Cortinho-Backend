@@ -5,7 +5,7 @@ import { z } from "zod";
 // .env.test (via --env-file), so real secrets in .env can never reach a test run.
 if (process.env.NODE_ENV !== "test") dotenv.config();
 
-const envSchema = z.object({
+export const envSchema = z.object({
   NODE_ENV:            z.enum(["development", "production", "test"]).default("development"),
   PORT:                z.coerce.number().default(3001),
   DATABASE_URL:        z.string().min(1, "DATABASE_URL is required"),
@@ -55,6 +55,9 @@ const envSchema = z.object({
   CLERK_PUBLISHABLE_KEY: z.string().min(1).optional(),
 }).superRefine((e, ctx) => {
   if (!e.MCP_ENABLED) return;
+  if (e.NODE_ENV === "production" && !e.MCP_ALLOWED_USERS) {
+    ctx.addIssue({ code: "custom", path: ["MCP_ALLOWED_USERS"], message: "MCP_ALLOWED_USERS is required when MCP is enabled in production (Clerk development instance)" });
+  }
   for (const k of ["MCP_RESOURCE_URL", "CLERK_SECRET_KEY", "CLERK_PUBLISHABLE_KEY"] as const) {
     if (!e[k]) ctx.addIssue({ code: "custom", path: [k], message: `${k} is required when MCP_ENABLED=true` });
   }

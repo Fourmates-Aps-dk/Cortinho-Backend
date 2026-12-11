@@ -49,7 +49,7 @@ export const listCardsSchema = z.object({
   status:   z.enum(["collection","wishlist","for_sale","sold","traded","draft","all"]).default("all"),
   category: z.enum(["pokemon","soccer","basketball","football","other","all"]).default("all"),
   search:   z.string().max(200).optional(),
-  graded:   z.boolean().optional(),  // true = has a grade company, false = raw; omitted = all
+  graded:   z.union([z.boolean(), z.stringbool()]).optional(),  // true = has a grade company, false = raw; omitted = all. Query strings arrive as "true"/"false"
   sort:     z.enum(["createdAt","name","currentValue","purchasePrice"]).default("createdAt"),
   dir:      z.enum(["asc","desc"]).default("desc"),
 });
