@@ -13,6 +13,12 @@ import { auditFinish, auditRecord, auditStart, type AuditResult } from "./audit.
 import { checkCallLimits } from "./limits.js";
 import { missingPermissions, type Grant } from "./grants.js";
 import type { Permission } from "./types.js";
+import { cardTools } from "./tools/cards.js";
+import { notificationTools } from "./tools/notifications.js";
+import { profileTools } from "./tools/profile.js";
+import { sealedTools } from "./tools/sealed.js";
+import { statsTools } from "./tools/stats.js";
+import { transactionTools } from "./tools/transactions.js";
 
 export interface McpContext {
   dbUserId: number;
@@ -78,6 +84,17 @@ export function money(v: string | number | null | undefined): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+/**
+ * Row -> tool output: drops internal columns (userId, deletedAt) and turns the listed money columns (numeric
+ * strings from Postgres) into numbers. Only keys present on the row are touched.
+ */
+export function toOutput<T extends Record<string, any>>(row: T, moneyKeys: readonly string[] = []): Record<string, any> {
+  const { userId: _u, deletedAt: _d, ...r } = row;
+  const rest: Record<string, any> = r;
+  for (const k of moneyKeys) if (k in rest) rest[k] = money(rest[k]);
+  return rest;
+}
+
 /** Prices are stored in USD; the backend never converts, it just tells the model the user's display currency. */
 export function currencyOf(ctx: McpContext): { stored: "USD"; display: string } {
   return { stored: "USD", display: ctx.currency };
@@ -100,7 +117,7 @@ export function __testTimeoutMs(ms: number): void {
 
 /** Every registered tool. Later tasks add each tools/*.ts array here. */
 export function allTools(): ToolDef[] {
-  return [...testTools];
+  return [...cardTools, ...sealedTools, ...transactionTools, ...statsTools, ...profileTools, ...notificationTools, ...testTools];
 }
 
 export function findTool(name: string): ToolDef {

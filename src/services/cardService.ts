@@ -47,7 +47,7 @@ export const listCardsSchema = z.object({
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
   status:   z.enum(["collection","wishlist","for_sale","sold","traded","draft","all"]).default("all"),
   category: z.enum(["pokemon","soccer","basketball","football","other","all"]).default("all"),
-  search:   z.string().optional(),
+  search:   z.string().max(200).optional(),
   sort:     z.enum(["createdAt","name","currentValue","purchasePrice"]).default("createdAt"),
   dir:      z.enum(["asc","desc"]).default("desc"),
 });
@@ -57,6 +57,9 @@ export type UpdateCardInput = z.infer<typeof updateCardSchema>;
 export type ListCardsInput  = z.infer<typeof listCardsSchema>;
 
 // ── Service functions ─────────────────────────────────────────
+
+/** Escapes LIKE wildcards so user input matches literally (Postgres' default LIKE escape is backslash). */
+const escapeLike = (s: string) => s.replace(/[\\%_]/g, "\\$&");
 
 export async function listCards(userId: number, input: ListCardsInput) {
   const conditions: SQL[] = [
@@ -68,7 +71,7 @@ export async function listCards(userId: number, input: ListCardsInput) {
   if (input.category !== "all") conditions.push(eq(cards.category, input.category));
 
   if (input.search?.trim()) {
-    const q = `%${input.search.trim()}%`;
+    const q = `%${escapeLike(input.search.trim())}%`;
     conditions.push(
       or(
         ilike(cards.name,       q),
