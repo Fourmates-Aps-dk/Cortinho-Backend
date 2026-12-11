@@ -81,6 +81,10 @@ test("log_card_price logs a manual price and add_card_log adds a note", async ()
   assert.ok(!n.isError);
   const items = data(await call(ctx, "get_card_timeline", { cardId: c.id })).items;
   assert.deepEqual(items.map((e: any) => e.type).sort(), ["note", "price_logged"]);
+  const logged = items.find((e: any) => e.type === "price_logged");
+  assert.strictEqual(logged.changes.currentValue.to, 12.5);
+  assert.strictEqual(logged.changes.currentValue.from, null);
+  assert.deepEqual(data(await call(ctx, "get_card_timeline", { cardId: c.id })).currency, { stored: "USD", display: "USD" });
   const future = new Date(Date.now() + 3600_000).toISOString();
   assert.equal(errCode(await call(ctx, "add_card_log", { cardId: c.id, note: "x", occurredAt: future })), "invalid_args");
   assert.equal(errCode(await call(ctx, "add_card_log", { cardId: c.id, note: "x", occurredAt: "yesterday" })), "invalid_args");
