@@ -1,6 +1,6 @@
 import { db } from "../../db.js";
 import { cards, priceHistory } from "../../drizzle/schema.js";
-import { eq, and, isNull, desc, ilike, or, SQL, count, sql, inArray } from "drizzle-orm";
+import { eq, and, isNull, isNotNull, desc, ilike, or, SQL, count, sql, inArray } from "drizzle-orm";
 import { cache, CacheKey } from "../cache/index.js";
 import type { NewCard } from "../../drizzle/schema.js";
 import { z } from "zod";
@@ -49,6 +49,7 @@ export const listCardsSchema = z.object({
   status:   z.enum(["collection","wishlist","for_sale","sold","traded","draft","all"]).default("all"),
   category: z.enum(["pokemon","soccer","basketball","football","other","all"]).default("all"),
   search:   z.string().max(200).optional(),
+  graded:   z.boolean().optional(),  // true = has a grade company, false = raw; omitted = all
   sort:     z.enum(["createdAt","name","currentValue","purchasePrice"]).default("createdAt"),
   dir:      z.enum(["asc","desc"]).default("desc"),
 });
@@ -70,6 +71,8 @@ export async function listCards(userId: number, input: ListCardsInput) {
 
   if (input.status !== "all")   conditions.push(eq(cards.status, input.status));
   if (input.category !== "all") conditions.push(eq(cards.category, input.category));
+
+  if (input.graded !== undefined) conditions.push((input.graded ? isNotNull : isNull)(cards.gradeCompanyId));
 
   if (input.search?.trim()) {
     const q = `%${escapeLike(input.search.trim())}%`;

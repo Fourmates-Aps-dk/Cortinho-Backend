@@ -9,7 +9,9 @@ import * as Sentry from "@sentry/node";
 import { z } from "zod";
 import { env } from "../config/env.js";
 import { logger } from "../logger/index.js";
+import type { Actor } from "../services/cardEventService.js";
 import { auditFinish, auditRecord, auditStart, type AuditResult } from "./audit.js";
+import { withKeyLock } from "./duplicates.js";
 import { checkCallLimits } from "./limits.js";
 import { missingPermissions, type Grant } from "./grants.js";
 import type { Permission } from "./types.js";
@@ -17,6 +19,7 @@ import { cardTools } from "./tools/cards.js";
 import { notificationTools } from "./tools/notifications.js";
 import { profileTools } from "./tools/profile.js";
 import { sealedTools } from "./tools/sealed.js";
+import { timelineTools } from "./tools/timeline.js";
 import { statsTools } from "./tools/stats.js";
 import { transactionTools } from "./tools/transactions.js";
 
@@ -45,6 +48,8 @@ export interface ToolDef {
   description: string;
   input: z.ZodObject<any>;
   policy: ToolPolicy;
+  /** Calls with the same key run one at a time (see runTool). For tools with a duplicate guard. */
+  serializeKey?: (ctx: McpContext) => string;
   run(ctx: McpContext, args: any): Promise<ToolResult>;
 }
 
@@ -53,6 +58,7 @@ export function defineTool<S extends z.ZodObject<any>>(def: {
   description: string;
   input: S;
   policy: ToolPolicy;
+  serializeKey?: (ctx: McpContext) => string;
   run(ctx: McpContext, args: z.infer<S>): Promise<ToolResult>;
 }): ToolDef {
   return def;
@@ -95,6 +101,12 @@ export function toOutput<T extends Record<string, any>>(row: T, moneyKeys: reado
   return rest;
 }
 
+/** Who card events are attributed to when a tool writes. */
+export const mcpActor = (ctx: McpContext): Actor => ({
+  source: "mcp",
+  clientName: ctx.grant.clientName ?? ctx.grant.clientVerifiedDomain,
+});
+
 /** Prices are stored in USD; the backend never converts, it just tells the model the user's display currency. */
 export function currencyOf(ctx: McpContext): { stored: "USD"; display: string } {
   return { stored: "USD", display: ctx.currency };
@@ -117,7 +129,7 @@ export function __testTimeoutMs(ms: number): void {
 
 /** Every registered tool. Later tasks add each tools/*.ts array here. */
 export function allTools(): ToolDef[] {
-  return [...cardTools, ...sealedTools, ...transactionTools, ...statsTools, ...profileTools, ...notificationTools, ...testTools];
+  return [...cardTools, ...sealedTools, ...transactionTools, ...statsTools, ...profileTools, ...notificationTools, ...timelineTools, ...testTools];
 }
 
 export function findTool(name: string): ToolDef {
@@ -142,6 +154,16 @@ export async function runTool(tool: ToolDef, ctx: McpContext, rawArgs: unknown):
       "permission_denied",
     );
   }
+
+  // The lock covers limits -> audit -> handler -> audit finish, so a call's `ok` audit row (with its targetIds) is
+  // committed before the next identical call looks for duplicates.
+  return tool.serializeKey ? withKeyLock(tool.serializeKey(ctx), () => execute(tool, ctx, rawArgs)) : execute(tool, ctx, rawArgs);
+}
+
+async function execute(tool: ToolDef, ctx: McpContext, rawArgs: unknown): Promise<ToolResult> {
+  const { permissions } = tool.policy;
+  const t0 = Date.now(); // after any queueing on serializeKey, so durationMs is the call itself
+  const elapsed = () => Date.now() - t0;
 
   // Everything from here runs inside one try, so nothing (a limiter outage, a throwing refine/transform) escapes
   // with its raw message, and once auditStart succeeded auditFinish always runs.

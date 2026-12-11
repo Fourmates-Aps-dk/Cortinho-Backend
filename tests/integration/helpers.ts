@@ -78,16 +78,16 @@ export async function makeSealed(
 export async function ctxFor(
   userId: number,
   permissions: Permission[],
-  opts: { clientId?: string } = {},
+  opts: { clientId?: string; clientName?: string } = {},
 ): Promise<McpContext> {
   assertLocalDb();
   const clientId = opts.clientId ?? "test-client";
   await db
     .insert(mcpGrants)
-    .values({ userId, clientId, permissions, status: "active" })
+    .values({ userId, clientId, clientName: opts.clientName, permissions, status: "active" })
     .onConflictDoUpdate({
       target: [mcpGrants.userId, mcpGrants.clientId],
-      set: { permissions, status: "active", revokedAt: null, tokensValidAfter: null },
+      set: { permissions, status: "active", revokedAt: null, tokensValidAfter: null, ...(opts.clientName && { clientName: opts.clientName }) },
     });
   const grant = (await listGrants(userId)).find((g) => g.clientId === clientId)!;
   const [u] = await db.select({ clerkId: users.clerkId, currency: users.currency }).from(users).where(eq(users.id, userId));
