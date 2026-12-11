@@ -130,41 +130,44 @@ export async function runTool(tool: ToolDef, ctx: McpContext, rawArgs: unknown):
     );
   }
 
-  const limit = await checkCallLimits(ctx, tool);
-  if (!limit.ok) {
-    auditRecord(ctx, tool.name, permissions, { outcome: "rate_limited", errorCode: "rate_limited", durationMs: elapsed() });
-    return toolError(limit.message, "rate_limited");
-  }
-
+  // Everything from here runs inside one try, so nothing (a limiter outage, a throwing refine/transform) escapes
+  // with its raw message, and once auditStart succeeded auditFinish always runs.
   let auditId: number | undefined;
-  if (isWriteLevel(tool.policy)) {
-    try {
-      auditId = await auditStart(ctx, tool.name, permissions);
-    } catch (err) {
-      // No durable record, no write.
-      logger.error({ err, tool: tool.name, requestId: ctx.requestId }, "mcp audit start failed");
-      Sentry.captureException(err);
-      return toolError("Something went wrong.", "internal");
-    }
-  }
-
+  let timer: NodeJS.Timeout | undefined;
   let result: ToolResult;
   let audit: AuditResult;
-  const parsed = tool.input.safeParse(rawArgs ?? {});
-  if (!parsed.success) {
-    result = toolError(`Invalid arguments: ${z.prettifyError(parsed.error)}`, "invalid_args");
-    audit = { outcome: "tool_error", errorCode: "invalid_args", durationMs: elapsed() };
-  } else {
-    const ac = new AbortController();
-    let timer: NodeJS.Timeout | undefined;
-    const timedOut = new Promise<"timeout">((resolve) => {
-      timer = setTimeout(() => { ac.abort(); resolve("timeout"); }, timeoutMs);
-    });
-    try {
+  try {
+    const limit = await checkCallLimits(ctx, tool);
+    if (!limit.ok) {
+      auditRecord(ctx, tool.name, permissions, { outcome: "rate_limited", errorCode: "rate_limited", durationMs: elapsed() });
+      return toolError(limit.message, "rate_limited");
+    }
+
+    if (isWriteLevel(tool.policy)) {
+      try {
+        auditId = await auditStart(ctx, tool.name, permissions);
+      } catch (err) {
+        // No durable record, no write.
+        logger.error({ err, tool: tool.name, requestId: ctx.requestId }, "mcp audit start failed");
+        Sentry.captureException(err);
+        return toolError("Something went wrong.", "internal");
+      }
+    }
+
+    const parsed = tool.input.safeParse(rawArgs ?? {});
+    if (!parsed.success) {
+      result = toolError(`Invalid arguments: ${z.prettifyError(parsed.error)}`, "invalid_args");
+      audit = { outcome: "tool_error", errorCode: "invalid_args", durationMs: elapsed() };
+    } else {
+      const ac = new AbortController();
+      const timedOut = new Promise<"timeout">((resolve) => {
+        timer = setTimeout(() => { ac.abort(); resolve("timeout"); }, timeoutMs);
+      });
       // ponytail: on timeout the handler is only signalled, not killed; it may still finish in the background
       // (its write lands, its audit row says error/timeout). Fine while handlers are short DB calls.
       const r = await Promise.race([tool.run({ ...ctx, signal: AbortSignal.any([ctx.signal, ac.signal]) }, parsed.data), timedOut]);
       if (r === "timeout") {
+        logger.warn({ tool: tool.name, requestId: ctx.requestId, timeoutMs }, "mcp tool timed out");
         result = toolError("This took too long and was stopped. It may still have gone through, so check before retrying.", "timeout");
         audit = { outcome: "error", errorCode: "timeout", durationMs: elapsed() };
       } else {
@@ -177,14 +180,20 @@ export async function runTool(tool: ToolDef, ctx: McpContext, rawArgs: unknown):
           durationMs: elapsed(),
         };
       }
-    } catch (err) {
+    }
+  } catch (err) {
+    result = toolError("Something went wrong.", "internal");
+    if (ctx.signal.aborted) {
+      // The client went away or cancelled; the failure is most likely the abort itself, not a bug.
+      logger.warn({ err, tool: tool.name, requestId: ctx.requestId }, "mcp tool failed after the client cancelled");
+      audit = { outcome: "error", errorCode: "cancelled", durationMs: elapsed() };
+    } else {
       logger.error({ err, tool: tool.name, requestId: ctx.requestId }, "mcp tool failed");
       Sentry.captureException(err); // no-op unless instrument.ts initialised Sentry
-      result = toolError("Something went wrong.", "internal");
       audit = { outcome: "error", errorCode: "internal", durationMs: elapsed() };
-    } finally {
-      clearTimeout(timer);
     }
+  } finally {
+    clearTimeout(timer);
   }
 
   if (auditId === undefined) {

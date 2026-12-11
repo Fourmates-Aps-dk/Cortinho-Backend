@@ -6,9 +6,11 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../../db.js";
 import { users } from "../../drizzle/schema.js";
+import * as Sentry from "@sentry/node";
+import { logger } from "../logger/index.js";
 import { resolveGrant } from "./grants.js";
 import type { McpHandler } from "./http.js";
-import { allTools, runTool, type McpContext } from "./registry.js";
+import { allTools, runTool, toolError, type McpContext } from "./registry.js";
 
 /**
  * tools/list and tools/call are set on the underlying Server instead of via registerTool: registerTool makes the SDK
@@ -28,10 +30,19 @@ export function buildMcpServer(ctx: McpContext): McpServer {
       },
     })),
   }));
-  mcp.server.setRequestHandler(CallToolRequestSchema, async (req) => {
+  mcp.server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
+    // Task-augmented calls never get here: no tasks capability is advertised, so the SDK's Server refuses them.
     const tool = allTools().find((t) => t.name === req.params.name);
     if (!tool) throw new McpError(ErrorCode.InvalidParams, `Tool ${req.params.name} not found`);
-    return runTool(tool, ctx, req.params.arguments ?? {});
+    try {
+      // extra.signal: this request cancelled by the client (notifications/cancelled); ctx.signal: connection closed.
+      return await runTool(tool, { ...ctx, signal: AbortSignal.any([ctx.signal, extra.signal]) }, req.params.arguments ?? {});
+    } catch (err) {
+      // Backstop: the SDK would otherwise send the raw error message to the client.
+      logger.error({ err, tool: tool.name, requestId: ctx.requestId }, "mcp runTool threw");
+      Sentry.captureException(err);
+      return toolError("Something went wrong.", "internal");
+    }
   });
   return mcp;
 }
@@ -42,11 +53,15 @@ export const handleMcp: McpHandler = async (req, res, token, dbUserId) => {
     res.status(405).set("Allow", "POST").json({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed." }, id: null });
     return;
   }
+  // Listen before any await, so a client that leaves early is still noticed. Also fires after a normal response.
+  const ac = new AbortController();
+  res.on("close", () => ac.abort());
+
   // A revoked grant throws McpAuthError; mcpRouter answers it with the 401 challenge, like a bad token.
   const grant = await resolveGrant(dbUserId, token);
   const [user] = await db.select({ currency: users.currency }).from(users).where(eq(users.id, dbUserId));
+  if (ac.signal.aborted) return; // client already gone
 
-  const ac = new AbortController();
   const server = buildMcpServer({
     dbUserId,
     clerkUserId: token.clerkUserId,
@@ -56,8 +71,7 @@ export const handleMcp: McpHandler = async (req, res, token, dbUserId) => {
     signal: ac.signal,
   });
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-  res.on("close", () => {
-    ac.abort(); // client went away: tell running tools
+  ac.signal.addEventListener("abort", () => {
     void transport.close();
     void server.close();
   });

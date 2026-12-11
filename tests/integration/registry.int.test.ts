@@ -5,6 +5,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { db } from "../../db.js";
 import { mcpAuditLog } from "../../drizzle/schema.js";
 import { pruneAuditLog } from "../../src/mcp/audit.js";
@@ -24,6 +25,7 @@ const verifier: McpTokenVerifier = async (auth) => {
 };
 
 let observed: unknown[] = [];
+let BASE_TOOLS: Parameters<typeof __testTools>[0] = [];
 const echo = defineTool({
   name: "test_echo",
   description: "Echoes n back.",
@@ -61,6 +63,31 @@ const slow = defineTool({
   },
 });
 
+let ran = false;
+const badRefine = defineTool({
+  name: "test_bad_refine",
+  description: "Input check throws a plain Error (Zod's safeParse does not catch it).",
+  input: z.object({}).refine(() => { throw new Error("secret refine"); }),
+  policy: { permissions: ["write"], destructive: false },
+  run: async () => { ran = true; return ok({}, "ran"); },
+});
+const plainWrite = defineTool({
+  name: "test_plain_write",
+  description: "Write tool that records that it ran.",
+  input: z.object({}),
+  policy: { permissions: ["write"], destructive: false },
+  run: async () => { ran = true; return ok({}, "ran"); },
+});
+// Throws before runTool's try: only the server-level backstop can catch it. Registered only in its own test,
+// because tools/list reads the policy too.
+const brokenPolicy = {
+  name: "test_broken",
+  description: "Policy access throws.",
+  input: z.object({}),
+  get policy(): never { throw new Error("secret backstop"); },
+  run: async () => ok({}, "unreachable"),
+};
+
 const auditRows = (requestId: string) => db.select().from(mcpAuditLog).where(eq(mcpAuditLog.requestId, requestId));
 /** Standard-level and denied rows are written best effort (not awaited by runTool), so wait for them. */
 async function auditRowsSoon(requestId: string) {
@@ -74,9 +101,10 @@ async function auditRowsSoon(requestId: string) {
 
 before(async () => {
   await resetDb();
-  __testTools([echo, write, both, slow]);
+  __testTools(BASE_TOOLS);
 });
-beforeEach(() => { observed = []; aborted = false; });
+BASE_TOOLS = [echo, write, both, slow, badRefine, plainWrite];
+beforeEach(() => { observed = []; aborted = false; ran = false; });
 after(async () => {
   __testTools([]);
   await resetDb();
@@ -150,6 +178,37 @@ test("successful call strips targetIds into the audit row", async () => {
   assert.deepEqual(row.targetIds, { cardId: 3 });
 });
 
+test("a throwing input check is a generic internal error and still finishes the write audit", async () => {
+  const u = await makeUser();
+  const ctx = await ctxFor(u.id, ["read", "write"]);
+  const r = await runTool(findTool("test_bad_refine"), ctx, {});
+  assert.equal(r.isError, true);
+  assert.equal(r.content[0].text, "Something went wrong.");
+  assert.doesNotMatch(JSON.stringify(r), /secret refine/);
+  assert.equal(ran, false);
+  const rows = await auditRows(ctx.requestId);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].outcome, "error"); // finished, not left `started`
+  assert.equal(rows[0].errorCode, "internal");
+});
+
+test("if auditStart fails the write handler does not run", async () => {
+  const u = await makeUser();
+  const ctx = await ctxFor(u.id, ["read", "write"]);
+  await db.execute(sql`CREATE OR REPLACE FUNCTION test_fail_audit() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'boom'; END $$ LANGUAGE plpgsql`);
+  await db.execute(sql`CREATE TRIGGER test_fail_audit BEFORE INSERT ON mcp_audit_log FOR EACH ROW EXECUTE FUNCTION test_fail_audit()`);
+  try {
+    const r = await runTool(findTool("test_plain_write"), ctx, {});
+    assert.equal(r.isError, true);
+    assert.equal(r.content[0].text, "Something went wrong.");
+    assert.equal((r.structuredContent as any).error.code, "internal");
+    assert.equal(ran, false);
+  } finally {
+    await db.execute(sql`DROP TRIGGER test_fail_audit ON mcp_audit_log`);
+    await db.execute(sql`DROP FUNCTION test_fail_audit()`);
+  }
+});
+
 test("tool over 30s times out", async () => {
   const u = await makeUser();
   const ctx = await ctxFor(u.id, ["read", "write"]);
@@ -206,6 +265,37 @@ test("end-to-end over HTTP", async () => {
       assert.equal(get.status, 405);
     });
   } finally {
+    await app.close();
+  }
+});
+
+test("server backstop hides errors thrown outside runTool's try; task calls are refused", async () => {
+  const u = await makeUser();
+  await ctxFor(u.id, ["read"], { clientId: CLIENT });
+  __testTools([...BASE_TOOLS, brokenPolicy as any]);
+  const app = await startApp({ mcpVerifier: verifier });
+  try {
+    await withEnv(ON, async () => {
+      const client = new Client({ name: "test", version: "1.0.0" });
+      await client.connect(new StreamableHTTPClientTransport(new URL(`${app.url}/mcp`), {
+        requestInit: { headers: { authorization: `Bearer good-${u.clerkId}` } },
+      }));
+      const r = await client.callTool({ name: "test_broken", arguments: {} });
+      assert.equal(r.isError, true);
+      assert.deepEqual((r.content as any)[0], { type: "text", text: "Something went wrong." });
+      assert.doesNotMatch(JSON.stringify(r), /secret backstop/);
+
+      await assert.rejects(
+        client.request(
+          { method: "tools/call", params: { name: "test_echo", arguments: { n: 1 }, task: { ttl: 1000 } } },
+          CallToolResultSchema,
+        ),
+        /does not support task/, // refused by the SDK's Server (no tasks capability), before our handler
+      );
+      await client.close();
+    });
+  } finally {
+    __testTools(BASE_TOOLS);
     await app.close();
   }
 });
