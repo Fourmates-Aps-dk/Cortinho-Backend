@@ -5,6 +5,7 @@
 // Run: MCP_ENABLED=true pnpm tsx scripts/check-mcp-auth.ts
 // Key rotation is not tested here: Clerk's verifier refetches JWKS for an unknown kid (see the phase 0 notes).
 import "../src/config/env.js";
+import { verifyClerkJwt } from "../src/middleware/auth.js";
 import { verifyMcpToken } from "../src/mcp/verifyToken.js";
 
 const token = process.env.MCP_TEST_TOKEN;
@@ -49,6 +50,10 @@ async function main() {
   await rejects("wrong audience rejected", otherAud);
   await rejects("session JWT rejected", sessionJwt);
   await rejects("garbage string rejected", "not-a-token");
+
+  // The REST verifier (requireAuth) must refuse the MCP OAuth token: same keys and issuer, but no grant check there.
+  try { await verifyClerkJwt(token!); failed++; console.log("FAIL MCP token rejected by REST requireAuth: accepted"); }
+  catch (e) { console.log(`PASS MCP token rejected by REST requireAuth (${(e as Error).message})`); }
 
   console.log(failed ? `\n${failed} check(s) FAILED` : "\nall checks passed");
   process.exit(failed ? 1 : 0);

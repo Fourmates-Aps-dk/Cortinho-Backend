@@ -34,7 +34,17 @@ function jwkToPem(jwk: ClerkJwk): string {
   return key.export({ format: "pem", type: "spki" }).toString();
 }
 
-async function verifyClerkJwt(token: string): Promise<string> {
+/**
+ * Clerk OAuth access tokens (MCP clients) use the same keys and issuer as session tokens, so they must be refused
+ * here: they are audience-bound to /mcp and carry a grant, neither of which REST enforces.
+ */
+export function isOAuthAccessToken(header: { typ?: unknown }, payload: unknown): boolean {
+  const typ = typeof header.typ === "string" ? header.typ.toLowerCase() : "";
+  const p = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
+  return typ === "at+jwt" || typ === "application/at+jwt" || "client_id" in p;
+}
+
+export async function verifyClerkJwt(token: string): Promise<string> {
   const jwks = await cached<ClerkJwks>(CacheKey.jwks(), 3600, fetchJwks);
   const decoded = jwt.decode(token, { complete: true });
   if (!decoded) throw new Error("Malformed JWT");
@@ -48,6 +58,7 @@ async function verifyClerkJwt(token: string): Promise<string> {
     algorithms: ["RS256"],
     issuer:     `https://${env.CLERK_INSTANCE}`,
   }) as ClerkPayload;
+  if (isOAuthAccessToken(decoded.header, payload)) throw new Error("OAuth access token is not a session token");
 
   return payload.sub;
 }
