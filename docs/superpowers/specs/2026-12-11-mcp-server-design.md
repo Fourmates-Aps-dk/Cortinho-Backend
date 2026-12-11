@@ -63,7 +63,7 @@ The user chose **A**.
 - Mounted in `src/app.ts` **before** the `/api/v1` router and with its own JSON parser, so it doesn't inherit the REST rate limiter or `requireAuth`.
 - Discovery routes: `/.well-known/oauth-protected-resource/mcp` (RFC 9728) and `/.well-known/oauth-authorization-server`. Use Clerk's own handlers from `@clerk/mcp-tools`; don't hand-write or rewrite the metadata. The phase-0 acceptance test checks that issuer, endpoints, registration/CIMD support and the resource URL agree.
 - **Origin and Host:** the MCP spec requires servers to validate `Origin`. If a request carries an `Origin` header that isn't in `MCP_ALLOWED_ORIGINS` (env, comma-separated; starts with the Claude.ai and ChatGPT web origins), reject it with 403. Requests without `Origin` (Claude Code, desktop apps, servers) pass to auth. CORS answers only allowlisted origins, with no cookies. The canonical resource URL always comes from `MCP_RESOURCE_URL`, never from `Host` or `X-Forwarded-*`.
-- Env: `MCP_RESOURCE_URL` (e.g. `https://cortinho-backend.onrender.com/mcp`), `CLERK_SECRET_KEY`, `CLERK_PUBLISHABLE_KEY` (needed by `@clerk/mcp-tools`), `MCP_ENABLED` (default false, kill switch), `MCP_ALLOWED_ORIGINS`, `MCP_ALLOWED_USERS` (optional list of user IDs; when set, only those users may use MCP — see §7.10). All in `env.ts` and `.env.example`.
+- Env: `MCP_RESOURCE_URL` (e.g. `https://cortinho-backend.onrender.com/mcp`), `CLERK_SECRET_KEY`, `CLERK_PUBLISHABLE_KEY` (needed by `@clerk/mcp-tools`), `MCP_ENABLED` (default false, kill switch), `MCP_ALLOWED_ORIGINS`, `MCP_ALLOWED_USERS` (optional list of user IDs; when set, only those users may use MCP — see §7.10), `MCP_PUBLIC` (default false; production needs it or `MCP_ALLOWED_USERS`, see §7.10). All in `env.ts` and `.env.example`.
 
 ### 7.2 Authentication
 
@@ -308,7 +308,7 @@ Build in phases. Each phase has an exit test that must pass before the next star
 
 - Migrations: 0007 (`card_events` + unique (`id`, `user_id`) on `cards`), 0008 (`mcp_grants`, `mcp_audit_log`).
 - **Production:** `MCP_ENABLED=false` in production by default. Turning it on requires `MCP_ALLOWED_USERS` (restricts access to those accounts) or `MCP_PUBLIC=true` (open to every user; startup fails otherwise). Users outside an allowlist get a 403 tool-free response saying MCP isn't available yet. Decided by the user 2026-12-11: MCP opens to all users on the Clerk development instance (fewer than 50 users expected); production opens it with MCP_PUBLIC=true. Moving to a production Clerk instance later forces every user to reconnect.
-- **Out of scope (decided by the user):** moving to a production Clerk instance. Decided by the user 2026-12-11: MCP opens to all users on the Clerk development instance (fewer than 50 users expected); production opens it with MCP_PUBLIC=true. Moving to a production Clerk instance later forces every user to reconnect. That move is its own project: user ID remapping, OAuth app and CIMD/DCR setup on the new instance, redirect URLs, forcing everyone to reconnect, rollback.
+- **Out of scope (decided by the user):** moving to a production Clerk instance. That move is its own project: user ID remapping, OAuth app and CIMD/DCR setup on the new instance, redirect URLs, forcing everyone to reconnect, rollback.
 - Before enabling destructive tools for anyone but the owner: an independent security review of the implemented auth and grant code.
 - Update `CLAUDE.md` (MCP section) and `.env.example`.
 
