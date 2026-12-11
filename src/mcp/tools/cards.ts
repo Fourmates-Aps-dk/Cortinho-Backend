@@ -5,7 +5,7 @@ import { priceHistory } from "../../../drizzle/schema.js";
 import {
   createCard, createCardSchema, getCard, getPriceHistory, listCards, listCardsSchema, logPrice, updateCard, updateCardSchema,
 } from "../../services/cardService.js";
-import { agoText, findRecentDuplicate } from "../duplicates.js";
+import { dupSummary, findRecentDuplicate, nullEq } from "../duplicates.js";
 import { currencyOf, defineTool, mcpActor, ok, toOutput, toolError } from "../registry.js";
 
 const READ = { permissions: ["read" as const], destructive: false };
@@ -16,7 +16,6 @@ const CARD_MONEY = ["purchasePrice", "currentValue", "targetPrice", "marketPrice
 
 export const notFound = (entity: string, id: number) => toolError(`${entity} ${id} not found.`, "not_found");
 
-const nullEq = (a: unknown, b: unknown) => (a ?? null) === (b ?? null);
 const cardView = (ctx: Parameters<typeof currencyOf>[0], card: Record<string, any>) => ({ card: toOutput(card, CARD_MONEY), currency: currencyOf(ctx) });
 
 const cardId = z.number().int().positive();
@@ -81,7 +80,7 @@ export const cardTools = [
           const card = (await getCard(ctx.dbUserId, dup.id))!;
           return ok(
             { ...cardView(ctx, card), duplicateOf: dup.id, targetIds: { cardId: dup.id } },
-            `Already created ${agoText(dup.at)}; returned the existing card. Pass allowDuplicate to create another.`,
+            dupSummary("create", "card", dup.at),
           );
         }
       }
@@ -140,7 +139,7 @@ export const cardTools = [
           const [price] = await db.select().from(priceHistory).where(eq(priceHistory.id, dup.id));
           return ok(
             { price: toOutput(price, ["value"]), currency: currencyOf(ctx), duplicateOf: dup.id, targetIds: { cardId, priceHistoryId: dup.id } },
-            `Already logged ${agoText(dup.at)}; returned the existing price. Pass allowDuplicate to log another.`,
+            dupSummary("log", "price", dup.at),
           );
         }
       }

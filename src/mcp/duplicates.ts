@@ -51,3 +51,12 @@ export function agoText(at: Date, now = Date.now()): string {
   const min = Math.floor((now - at.getTime()) / 60_000);
   return min < 1 ? "just now" : min === 1 ? "1 minute ago" : `${min} minutes ago`;
 }
+
+/** "Already created 1 minute ago; returned the existing card. Pass allowDuplicate to create another." */
+export function dupSummary(verb: "create" | "log", noun: string, at: Date): string {
+  const past = verb === "create" ? "created" : "logged";
+  return `Already ${past} ${agoText(at)}; returned the existing ${noun}. Pass allowDuplicate to ${verb} another.`;
+}
+
+/** null and undefined are the same "no value" when comparing a stored row to tool input. */
+export const nullEq = (a: unknown, b: unknown) => (a ?? null) === (b ?? null);

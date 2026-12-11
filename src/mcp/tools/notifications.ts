@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { listNotifications } from "../../services/notificationService.js";
+import { listNotifications, markRead, markReadSchema } from "../../services/notificationService.js";
 import { defineTool, ok, toOutput } from "../registry.js";
 
 export const notificationTools = [
@@ -12,6 +12,16 @@ export const notificationTools = [
     run: async (ctx, { limit }) => {
       const r = await listNotifications(ctx.dbUserId, limit);
       return ok({ items: r.items.map((n) => toOutput(n)), unread: r.unread }, `${r.items.length} notifications, ${r.unread} unread.`);
+    },
+  }),
+  defineTool({
+    name: "mark_notifications_read",
+    description: "Mark the user's in-app notifications as read: the given ids (up to 200), or all unread ones when ids is omitted.",
+    input: markReadSchema,
+    policy: { permissions: ["write"], destructive: false },
+    run: async (ctx, { ids }) => {
+      await markRead(ctx.dbUserId, ids);
+      return ok({ ok: true }, ids?.length ? `Marked ${ids.length} notification ids as read.` : "Marked all notifications as read.");
     },
   }),
 ];

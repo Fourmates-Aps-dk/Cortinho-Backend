@@ -1,9 +1,15 @@
 import { z } from "zod";
-import { getTransaction, getTransactionSummary, listTransactions, listTransactionsSchema } from "../../services/transactionService.js";
-import { currencyOf, defineTool, money, ok, toOutput } from "../registry.js";
+import { getCard, updateCard } from "../../services/cardService.js";
+import {
+  createTransaction, createTransactionSchema, getTransaction, getTransactionSummary, listTransactions, listTransactionsSchema,
+  updateTransaction, updateTransactionSchema,
+} from "../../services/transactionService.js";
+import { dupSummary, findRecentDuplicate, nullEq } from "../duplicates.js";
+import { currencyOf, defineTool, mcpActor, money, ok, toOutput, toolError } from "../registry.js";
 import { notFound } from "./cards.js";
 
 const READ = { permissions: ["read" as const], destructive: false };
+const WRITE = { permissions: ["write" as const], destructive: false };
 const MONEY_NOTE = "Money is in USD as numbers; currency.display is the user's preferred display currency (no conversion applied).";
 
 export const transactionTools = [
@@ -42,6 +48,60 @@ export const transactionTools = [
       return ok(
         { ...s, totalSpent: money(s.totalSpent), totalEarned: money(s.totalEarned), netPl: money(s.netPl), currency: currencyOf(ctx) },
         `${s.total} transactions, net P/L ${s.netPl} USD.`,
+      );
+    },
+  }),
+  defineTool({
+    name: "create_transaction",
+    description: `Record a buy, sell, trade, pull or gift, optionally linked to one of the user's cards (cardId); that card's history shows it. With markCardSold (sell only) the card's status also becomes sold. The same card, type, price and date created in the last 2 minutes is returned instead, with duplicateOf set; pass allowDuplicate to create another. ${MONEY_NOTE}`,
+    input: createTransactionSchema.extend({ markCardSold: z.boolean().default(false), allowDuplicate: z.boolean().optional() }),
+    policy: WRITE,
+    serializeKey: (ctx) => `${ctx.grant.id}:create_transaction`,
+    run: async (ctx, { markCardSold, allowDuplicate, ...input }) => {
+      if (markCardSold && (input.type !== "sell" || input.cardId === undefined)) {
+        return toolError("markCardSold needs type 'sell' and a cardId.", "invalid_args");
+      }
+      // The service writes the transaction even for someone else's card, so check ownership first.
+      if (input.cardId !== undefined && !(await getCard(ctx.dbUserId, input.cardId))) return notFound("Card", input.cardId);
+      const price = Math.round(input.price * 100) / 100; // numeric(12,2)
+      if (!allowDuplicate) {
+        const dup = await findRecentDuplicate(ctx, "create_transaction", async (t) => {
+          if (typeof t.transactionId !== "number") return null;
+          const x = await getTransaction(ctx.dbUserId, t.transactionId);
+          return x && nullEq(x.cardId, input.cardId) && x.type === input.type && Number(x.price) === price
+            && x.transactionDate === input.transactionDate ? x.id : null;
+        });
+        if (dup) {
+          const x = (await getTransaction(ctx.dbUserId, dup.id))!;
+          return ok(
+            { transaction: toOutput(x, ["price"]), currency: currencyOf(ctx), duplicateOf: dup.id, targetIds: { transactionId: dup.id, cardId: x.cardId } },
+            dupSummary("create", "transaction", dup.at),
+          );
+        }
+      }
+      const tx = await createTransaction(ctx.dbUserId, input, mcpActor(ctx));
+      if (markCardSold) await updateCard(ctx.dbUserId, input.cardId!, { status: "sold" }, mcpActor(ctx));
+      return ok(
+        {
+          transaction: toOutput(tx, ["price"]), currency: currencyOf(ctx), ...(markCardSold && { cardStatus: "sold" }),
+          targetIds: { transactionId: tx.id, cardId: tx.cardId },
+        },
+        `Recorded ${tx.type} transaction ${tx.id}${markCardSold ? " and marked the card sold" : ""}.`,
+      );
+    },
+  }),
+  defineTool({
+    name: "update_transaction",
+    description: `Change fields of one transaction (only the fields you pass). A new cardId must be one of the user's cards. ${MONEY_NOTE}`,
+    input: updateTransactionSchema.extend({ transactionId: z.number().int().positive() }),
+    policy: WRITE,
+    run: async (ctx, { transactionId, ...patch }) => {
+      if (patch.cardId !== undefined && !(await getCard(ctx.dbUserId, patch.cardId))) return notFound("Card", patch.cardId);
+      const tx = await updateTransaction(ctx.dbUserId, transactionId, patch);
+      if (!tx) return notFound("Transaction", transactionId);
+      return ok(
+        { transaction: toOutput(tx, ["price"]), currency: currencyOf(ctx), targetIds: { transactionId, cardId: tx.cardId } },
+        `Updated transaction ${transactionId}.`,
       );
     },
   }),
