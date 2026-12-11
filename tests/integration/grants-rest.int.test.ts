@@ -2,7 +2,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { eq } from "drizzle-orm";
 import { db } from "../../db.js";
-import { mcpGrants } from "../../drizzle/schema.js";
+import { cards, mcpGrants } from "../../drizzle/schema.js";
 import { McpAuthError, type McpTokenVerifier } from "../../src/mcp/types.js";
 import { resolveGrant } from "../../src/mcp/grants.js";
 import { closeDb, makeUser, resetDb, startApp, testAuthStub, withEnv } from "./helpers.js";
@@ -172,4 +172,28 @@ test("info reports disabled for users outside the allowlist", async () => {
   await withEnv({ ...ON, MCP_ENABLED: false }, async () => {
     assert.deepEqual(await data(await call(a.id, "/mcp/info")), { enabled: false, url: null });
   });
+});
+
+test("revoked grant calling a write tool is 403 with no challenge and writes nothing", async () => {
+  const u = await makeUser();
+  const g = await connect(u);
+  await call(u.id, `/mcp/grants/${g.id}`, { method: "DELETE" });
+  await withEnv(ON, async () => {
+    const res = await fetch(`${app.url}/mcp`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        authorization: `Bearer good-${u.clerkId}@${Date.now() + 5_000}`,
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0", id: 1, method: "tools/call",
+        params: { name: "create_card", arguments: { name: "Blocked Charizard" } },
+      }),
+    });
+    assert.equal(res.status, 403);
+    assert.equal(res.headers.get("www-authenticate"), null);
+  });
+  assert.equal((await db.select().from(cards).where(eq(cards.userId, u.id))).length, 0);
+  assert.equal((await db.select().from(mcpGrants).where(eq(mcpGrants.id, g.id)))[0].status, "revoked");
 });

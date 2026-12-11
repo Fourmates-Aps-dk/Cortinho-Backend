@@ -57,6 +57,20 @@ test("token issued at the same instant as revoke is rejected", async () => {
   await assert.rejects(resolveGrant(u.id, tok(u.clerkId, row.revokedAt!), info()), blockedBy);
 });
 
+// Pins the `iat <= tokens_valid_after` boundary: only reachable after Allow again, when the status check no longer fires.
+test("after Allow again, a token issued exactly at tokens_valid_after is rejected, one second later is accepted", async () => {
+  const u = await makeUser();
+  const g = await resolveGrant(u.id, tok(u.clerkId, new Date()), info());
+  await revokeGrant(u.id, g.id);
+  await restoreGrant(u.id, g.id);
+  const [row] = await db.select().from(mcpGrants).where(eq(mcpGrants.id, g.id)); // re-read: the exact stored value
+  const at = row.tokensValidAfter!;
+  await assert.rejects(resolveGrant(u.id, tok(u.clerkId, new Date(at.getTime())), info()), revokedBy);
+  await assert.rejects(resolveGrant(u.id, tok(u.clerkId, new Date(at.getTime() - 1)), info()), revokedBy);
+  const ok = await resolveGrant(u.id, tok(u.clerkId, new Date(at.getTime() + 1_000)), info());
+  assert.equal(ok.status, "active");
+});
+
 test("a fresh token does not reactivate a revoked grant; Allow again keeps reduced permissions", async () => {
   const u = await makeUser();
   const g = await resolveGrant(u.id, tok(u.clerkId, new Date()), info());
