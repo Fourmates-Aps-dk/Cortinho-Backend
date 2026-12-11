@@ -26,9 +26,11 @@ export function audienceIs(aud: unknown, expected: string): boolean {
 
 // Clerk reports every OAuth-JWT failure as reason "token-verification-failed" and keeps the cause only in the
 // message, so a key-set load failure or network error can only be told apart from a bad token by its text.
+// A 5xx with an HTML/empty body makes Clerk's `response.json()` throw a SyntaxError, so those strings count too (Clerk's
+// decodeJwt catches its own JSON.parse errors, so a malformed token reports "Invalid JWT form", never these).
 // A JWKS "kid mismatch" says "...signing key in JWKS that matches the kid", so match the load failures narrowly.
 const OUTAGE =
-  /failed to load jwks|error loading clerk jwks|jwks endpoint did not contain|failed to resolve jwk|missing clerk secret key|invalid secret key|fetch failed|econn(refused|reset)|enotfound|etimedout|eai_again|socket hang up/i;
+  /failed to load jwks|error loading clerk jwks|jwks endpoint did not contain|failed to resolve jwk|missing clerk secret key|invalid secret key|fetch failed|econn(refused|reset)|enotfound|etimedout|eai_again|socket hang up|is not valid json|unexpected end of json input/i;
 export function isClerkOutage(message: string): boolean {
   return OUTAGE.test(message);
 }

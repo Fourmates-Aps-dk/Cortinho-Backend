@@ -25,7 +25,7 @@ test("lowercase bearer gets past the scheme check", async () => {
   const saved = env.MCP_RESOURCE_URL;
   env.MCP_RESOURCE_URL = undefined;
   try {
-    await assert.rejects(verifyMcpToken("bearer xyz"), (e) => !(e instanceof McpAuthError));
+    await assert.rejects(verifyMcpToken("bearer xyz"), (e) => !(e instanceof McpAuthError && e.reason === "missing"));
   } finally {
     env.MCP_RESOURCE_URL = saved;
   }
@@ -49,10 +49,15 @@ test("Clerk key-load and network failures are outages; bad tokens are not", () =
     "The JWKS endpoint did not contain any signing keys. Contact support@clerk.com.",
     "fetch failed",
     "connect ECONNREFUSED 1.2.3.4:443",
+    `Unexpected token '<', "<html><h"... is not valid JSON`,
+    "Unexpected end of JSON input",
   ]) assert.ok(isClerkOutage(m), m);
   for (const m of [
     "Unable to find a signing key in JWKS that matches the kid='x' of the provided session token.",
     "JWT signature is invalid.",
+    "Invalid JWT form. A JWT consists of three parts separated by dots.",
+    "Invalid JWT form. The header, payload, or signature could not be decoded.",
+    "Invalid JWT form. The header and payload must be JSON objects.",
     "Token expired",
     "",
   ]) assert.ok(!isClerkOutage(m), m);
