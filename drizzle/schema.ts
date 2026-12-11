@@ -17,6 +17,10 @@ import {
   uniqueIndex,
   jsonb,
   pgEnum,
+  unique,
+  foreignKey,
+  check,
+  bigserial,
 } from "drizzle-orm/pg-core";
 import { relations, sql } from "drizzle-orm";
 
@@ -136,6 +140,87 @@ export const cards = pgTable(
     userCreatedIdx: index("idx_cards_user_created").on(t.userId, t.createdAt),
     certIdx:        index("idx_cards_cert").on(t.certNumber),
     gradedIdx:      index("idx_cards_graded").on(t.userId, t.gradeCompanyId, t.gradeValue),
+    // Target of card_events' composite FK: an event can never point at another user's card.
+    idUserUnique:   unique("cards_id_user_id_key").on(t.id, t.userId),
+  })
+);
+
+// ─────────────────────────────────────────────────────────────
+// MCP SERVER: per-card timeline, connection grants, audit trail
+// ─────────────────────────────────────────────────────────────
+export const cardEvents = pgTable(
+  "card_events",
+  {
+    id:         serial("id").primaryKey(),
+    cardId:     integer("card_id").notNull(),
+    userId:     integer("user_id").notNull(),
+    type:       varchar("type",   { length: 24 }).notNull(),
+    source:     varchar("source", { length: 16 }).notNull(),
+    clientName: varchar("client_name"),
+    changes:    jsonb("changes"),
+    note:       text("note"),
+    occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull().defaultNow(),
+    createdAt:  timestamp("created_at",  { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    cardFk: foreignKey({
+      name: "card_events_card_user_fk",
+      columns: [t.cardId, t.userId],
+      foreignColumns: [cards.id, cards.userId],
+    }).onDelete("cascade"),
+    cardOccurredIdx: index("idx_card_events_card_occurred").on(t.cardId, t.occurredAt.desc()),
+    userCreatedIdx:  index("idx_card_events_user_created").on(t.userId, t.createdAt),
+    typeCheck:   check("card_events_type_check", sql`${t.type} in ('created','updated','status_changed','price_logged','graded','transaction','visibility_changed','deleted','restored','note')`),
+    sourceCheck: check("card_events_source_check", sql`${t.source} in ('web','mcp','import','system')`),
+    changesCheck: check("card_events_changes_size_check", sql`octet_length(${t.changes}::text) <= 8192`),
+    noteCheck:   check("card_events_note_len_check", sql`char_length(${t.note}) <= 2000`),
+  })
+);
+
+export const mcpGrants = pgTable(
+  "mcp_grants",
+  {
+    id:                   serial("id").primaryKey(),
+    userId:               integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    clientId:             varchar("client_id").notNull(),
+    clientName:           varchar("client_name"),                       // self-reported, untrusted, display only
+    clientVerifiedDomain: varchar("client_verified_domain"),            // CIMD clients only
+    clientRedirectDomain: varchar("client_redirect_domain", { length: 255 }), // DCR clients: redirect-URI domain
+    permissions:          text("permissions").array().notNull(),
+    status:               varchar("status").notNull(),
+    revokedAt:            timestamp("revoked_at",   { withTimezone: true }),
+    createdAt:            timestamp("created_at",   { withTimezone: true }).notNull().defaultNow(),
+    updatedAt:            timestamp("updated_at",   { withTimezone: true }).notNull().defaultNow(),
+    lastUsedAt:           timestamp("last_used_at", { withTimezone: true }),
+  },
+  (t) => ({
+    userClientUnique: unique("mcp_grants_user_client_key").on(t.userId, t.clientId),
+    permsCheck:   check("mcp_grants_permissions_check", sql`${t.permissions} <@ ARRAY['read','write','delete','lookups']`),
+    statusCheck:  check("mcp_grants_status_check", sql`${t.status} in ('active','revoked')`),
+    revokedCheck: check("mcp_grants_revoked_check", sql`(${t.status} = 'revoked') = (${t.revokedAt} is not null)`),
+  })
+);
+
+export const mcpAuditLog = pgTable(
+  "mcp_audit_log",
+  {
+    id:                  bigserial("id", { mode: "number" }).primaryKey(),
+    userId:              integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    grantId:             integer("grant_id").references(() => mcpGrants.id, { onDelete: "set null" }),
+    clientId:            varchar("client_id").notNull(),
+    tool:                varchar("tool").notNull(),
+    permissionsRequired: text("permissions_required").array().notNull(),
+    outcome:             varchar("outcome", { length: 16 }).notNull(),
+    errorCode:           varchar("error_code"),
+    targetIds:           jsonb("target_ids"),
+    durationMs:          integer("duration_ms"),
+    requestId:           varchar("request_id").notNull(),
+    createdAt:           timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    userCreatedIdx: index("idx_mcp_audit_user_created").on(t.userId, t.createdAt),
+    createdIdx:     index("idx_mcp_audit_created").on(t.createdAt),
+    outcomeCheck:   check("mcp_audit_outcome_check", sql`${t.outcome} in ('started','ok','tool_error','denied','rate_limited','error')`),
   })
 );
 

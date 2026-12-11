@@ -11,7 +11,9 @@
     "db:migrate": "drizzle-kit migrate",
     "db:push": "drizzle-kit push",
     "db:studio": "drizzle-kit studio",
-    "test": "node --env-file-if-exists=.env --import tsx --test tests/*.test.ts"
+    "test": "node --env-file-if-exists=.env --import tsx --test tests/*.test.ts",
+    "test:int": "node --env-file=.env.test --import tsx --test --test-concurrency=1 tests/integration/*.test.ts",
+    "test:db:push": "node --env-file=.env.test --import tsx scripts/test-db-push.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1077.0",

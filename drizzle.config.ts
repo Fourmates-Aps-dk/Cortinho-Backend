@@ -26,6 +26,9 @@ const OWNED_TABLES = [
   "cgc_cert_cache",
   "notifications",
   "push_subscriptions",
+  "card_events",
+  "mcp_grants",
+  "mcp_audit_log",
   // Views must be listed too — anything filtered out is invisible to
   // introspection, so push would try to CREATE it again.
   "v_card_pl",
