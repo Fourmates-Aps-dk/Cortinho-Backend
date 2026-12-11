@@ -7,14 +7,25 @@ import type { McpContext } from "./registry.js";
 
 const WINDOW_MS = 2 * 60_000;
 const tails = new Map<string, Promise<void>>();
+const pending = new Map<string, number>(); // callers queued or running per key, so a flood can't pile up unbounded
+
+/** Most callers (running + queued) one key may hold; runTool refuses more as rate_limited. */
+export const MAX_KEY_WAITERS = 5;
+// ponytail: per-process counter, like the lock; a second instance gets its own ceiling. Move both to Redis/advisory locks together.
+export const keyBusy = (key: string): boolean => (pending.get(key) ?? 0) >= MAX_KEY_WAITERS;
+/** Number of keys with callers in flight (tests: must return to 0). */
+export const pendingKeyCount = (): number => pending.size;
 
 // ponytail: per-process lock; switch to pg_advisory_xact_lock if we run more than one instance.
 /** Runs `fn` after every earlier call with the same key has settled. A rejection does not block the next caller. */
 export function withKeyLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  pending.set(key, (pending.get(key) ?? 0) + 1);
   const run = (tails.get(key) ?? Promise.resolve()).then(fn);
   const tail = run.then(() => {}, () => {}); // never rejects, so it can't poison the chain
   tails.set(key, tail);
   void tail.then(() => {
+    const n = (pending.get(key) ?? 1) - 1;
+    if (n > 0) pending.set(key, n); else pending.delete(key);
     if (tails.get(key) === tail) tails.delete(key); // last waiter out: don't leak the key
   });
   return run;

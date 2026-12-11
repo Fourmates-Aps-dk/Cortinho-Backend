@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { db } from "../../db.js";
 import { cards, cardEvents, gradingCompanies, mcpAuditLog, priceHistory } from "../../drizzle/schema.js";
 import { allTools, findTool, runTool, type McpContext } from "../../src/mcp/registry.js";
-import { withKeyLock } from "../../src/mcp/duplicates.js";
+import { MAX_KEY_WAITERS, withKeyLock } from "../../src/mcp/duplicates.js";
 import { closeDb, ctxFor, makeCard, makeUser, resetDb, policyShape } from "./helpers.js";
 
 const call = (ctx: McpContext, name: string, args: unknown = {}) => runTool(findTool(name), ctx, args);
@@ -130,6 +130,17 @@ test("parallel duplicate creates make one record", async () => {
   const rs = await Promise.all([call(ctx, "create_card", { name: "Pikachu" }), call(ctx, "create_card", { name: "Pikachu" })]);
   assert.equal((await db.select().from(cards)).length, 1);
   assert.equal(rs.filter((r) => data(r).duplicateOf !== undefined).length, 1);
+});
+
+test("a flood of parallel create_card calls is capped: one card, the overflow is rate_limited, no errors", async () => {
+  const u = await makeUser();
+  const ctx = await ctxFor(u.id, [...FULL]);
+  const rs = await Promise.all(Array.from({ length: 8 }, () => call(ctx, "create_card", { name: "Eevee" })));
+  assert.equal((await db.select().from(cards)).length, 1);
+  const limited = rs.filter((r) => errCode(r) === "rate_limited");
+  assert.equal(limited.length, 8 - MAX_KEY_WAITERS);
+  assert.equal(rs.filter((r) => r.isError && errCode(r) !== "rate_limited").length, 0);
+  assert.equal(rs.filter((r) => data(r).duplicateOf !== undefined).length, MAX_KEY_WAITERS - 1);
 });
 
 test("duplicates are per connection", async () => {

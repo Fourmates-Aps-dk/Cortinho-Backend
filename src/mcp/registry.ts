@@ -11,7 +11,7 @@ import { env } from "../config/env.js";
 import { logger } from "../logger/index.js";
 import type { Actor } from "../services/cardEventService.js";
 import { auditFinish, auditRecord, auditStart, type AuditResult } from "./audit.js";
-import { withKeyLock } from "./duplicates.js";
+import { keyBusy, withKeyLock } from "./duplicates.js";
 import { checkCallLimits } from "./limits.js";
 import { missingPermissions, type Grant } from "./grants.js";
 import type { Permission } from "./types.js";
@@ -162,7 +162,14 @@ export async function runTool(tool: ToolDef, ctx: McpContext, rawArgs: unknown):
 
   // The lock covers limits -> audit -> handler -> audit finish, so a call's `ok` audit row (with its targetIds) is
   // committed before the next identical call looks for duplicates.
-  return tool.serializeKey ? withKeyLock(tool.serializeKey(ctx), () => execute(tool, ctx, rawArgs)) : execute(tool, ctx, rawArgs);
+  if (!tool.serializeKey) return execute(tool, ctx, rawArgs);
+  const key = tool.serializeKey(ctx);
+  // Limits are only checked once a call is dequeued, so cap the queue here or a parallel flood sits in memory.
+  if (keyBusy(key)) {
+    auditRecord(ctx, tool.name, permissions, { outcome: "rate_limited", errorCode: "rate_limited", durationMs: elapsed() });
+    return toolError("Too many requests from this app. Try again in a few seconds.", "rate_limited");
+  }
+  return withKeyLock(key, () => execute(tool, ctx, rawArgs));
 }
 
 async function execute(tool: ToolDef, ctx: McpContext, rawArgs: unknown): Promise<ToolResult> {
