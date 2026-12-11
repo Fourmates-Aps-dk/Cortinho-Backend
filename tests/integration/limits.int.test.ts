@@ -166,25 +166,55 @@ test("consumeLimit reports retryAfterSec and is skipped under test unless asked"
   }
 });
 
-test("unauthenticated traffic to /mcp and discovery is limited per IP with a 429 envelope", async () => {
+const MCP_ON = { MCP_ENABLED: true, MCP_RESOURCE_URL: "https://api.example.test/mcp", MCP_ALLOWED_USERS: undefined, RATE_LIMIT_MAX: 3 };
+const mcpPost = (url: string, headers: Record<string, string> = {}) =>
+  fetch(`${url}/mcp`, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...headers },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+  });
+
+// Order matters: the per-IP buckets are in-process and shared by every test here, and the bad-token test fills one.
+test("successful authenticated /mcp calls from one IP are not pre-auth limited", async () => {
+  const u = await makeUser();
+  await ctxFor(u.id, ["read"], { clientId: "client_x" }); // active grant
+  const verifier: McpTokenVerifier = async () => ({ clerkUserId: u.clerkId, clientId: "client_x", issuedAt: new Date() });
+  const app = await startApp({ mcpVerifier: verifier });
+  try {
+    await withEnv(MCP_ON, async () => {
+      for (let i = 0; i < 6; i++) assert.equal((await mcpPost(app.url, { authorization: "Bearer ok" })).status, 200); // max is 3
+    });
+  } finally {
+    await app.close();
+  }
+});
+
+test("bad-token requests to /mcp are limited per IP (the last of max+1 is a 429 envelope)", async () => {
   const verifier: McpTokenVerifier = async () => { throw new McpAuthError("invalid", "invalid"); };
   const app = await startApp({ mcpVerifier: verifier });
   try {
-    await withEnv(
-      { MCP_ENABLED: true, MCP_RESOURCE_URL: "https://api.example.test/mcp", MCP_ALLOWED_USERS: undefined, RATE_LIMIT_MAX: 3 },
-      async () => {
-        const post = () => fetch(`${app.url}/mcp`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
-        for (let i = 0; i < 3; i++) assert.equal((await post()).status, 401);
-        const res = await post();
-        assert.equal(res.status, 429);
-        const body = (await res.json()) as any;
-        assert.equal(body.ok, false);
-        assert.equal(body.error.code, "RATE_LIMITED");
-        // Same per-IP bucket covers the discovery routes.
-        assert.equal((await fetch(`${app.url}/.well-known/oauth-authorization-server`)).status, 429);
-        assert.equal((await fetch(`${app.url}/.well-known/oauth-protected-resource/mcp`)).status, 429);
-      },
-    );
+    await withEnv(MCP_ON, async () => {
+      for (let i = 0; i < 3; i++) assert.equal((await mcpPost(app.url)).status, 401);
+      const res = await mcpPost(app.url);
+      assert.equal(res.status, 429);
+      const body = (await res.json()) as any;
+      assert.equal(body.ok, false);
+      assert.equal(body.error.code, "RATE_LIMITED");
+    });
+  } finally {
+    await app.close();
+  }
+});
+
+test("discovery routes keep a plain per-IP limit", async () => {
+  const app = await startApp({ mcpVerifier: async () => { throw new McpAuthError("invalid", "invalid"); } });
+  try {
+    await withEnv(MCP_ON, async () => {
+      const probe = () => fetch(`${app.url}/.well-known/oauth-authorization-server`, { method: "OPTIONS" }); // answered without calling Clerk
+      for (let i = 0; i < 3; i++) assert.equal((await probe()).status, 200);
+      assert.equal((await probe()).status, 429);
+      assert.equal((await fetch(`${app.url}/.well-known/oauth-protected-resource/mcp`)).status, 429);
+    });
   } finally {
     await app.close();
   }

@@ -148,10 +148,10 @@ export const compsDailyLimiter = limit("compsDaily", {
   skip:             () => env.NODE_ENV === "test",
 });
 
-// ── MCP pre-auth limiter ──────────────────────────────────────
-// Per IP, before token verification on /mcp and the discovery routes: every bad token can force a JWKS refetch and
-// the authorization-server metadata route proxies Clerk. Same ceiling as the general API limiter.
-export const mcpPreauthLimiter = limit("mcpPreauth", {
+// ── MCP pre-auth limiters ─────────────────────────────────────
+// Per IP, before token verification: every bad token can force a JWKS refetch and the authorization-server metadata
+// route proxies Clerk. Same ceiling as the general API limiter.
+const preauth = (name: string, opts: Partial<Options> = {}) => limit(name, {
   windowMs:         env.RATE_LIMIT_WINDOW_MS,
   max:              () => env.RATE_LIMIT_MAX,
   standardHeaders:  "draft-7",
@@ -159,4 +159,10 @@ export const mcpPreauthLimiter = limit("mcpPreauth", {
   keyGenerator:     (req) => ipKeyGenerator(req.ip || '0.0.0.0'),
   handler,
   skip:             () => !limitsEnforced(),
+  ...opts,
 });
+// /mcp counts only failed requests (status >= 400, the library's default notion of success): hosted clients such as
+// Claude.ai share egress IPs across many users, and authenticated traffic is governed by the per-connection/user limits.
+export const mcpPreauthLimiter = preauth("mcpPreauth", { skipSuccessfulRequests: true });
+// Discovery routes are only hit when a client connects, so a plain per-IP count is fine.
+export const mcpDiscoveryLimiter = preauth("mcpDiscovery");
