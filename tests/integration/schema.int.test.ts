@@ -2,6 +2,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { cardEvents, mcpAuditLog, mcpGrants } from "../../drizzle/schema.js";
 import { db } from "../../db.js";
+import { env } from "../../src/config/env.js";
 import { closeDb, assertLocalDb, assertLocalUrl, makeCard, makeUser, resetDb } from "./helpers.js";
 
 // drizzle wraps driver errors in DrizzleQueryError; the postgres error (with .code) is its cause.
@@ -26,6 +27,10 @@ before(resetDb);
 after(async () => {
   await resetDb();
   await closeDb();
+});
+
+test("does not load .env secrets under NODE_ENV=test", () => {
+  assert.equal(env.CLERK_SECRET_KEY, undefined);
 });
 
 test("refuses non-local db", () => {

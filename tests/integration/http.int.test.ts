@@ -5,9 +5,7 @@ import { closeDb, makeUser, resetDb, startApp, withEnv } from "./helpers.js";
 import { McpAuthError, type McpTokenVerifier } from "../../src/mcp/types.js";
 
 const RESOURCE = "https://api.example.test/mcp";
-const ON = { MCP_ENABLED: true, MCP_RESOURCE_URL: RESOURCE, MCP_ALLOWED_USERS: undefined,
-  // describeClient would otherwise call the real Clerk API with a key from .env for new grants
-  CLERK_SECRET_KEY: undefined };
+const ON = { MCP_ENABLED: true, MCP_RESOURCE_URL: RESOURCE, MCP_ALLOWED_USERS: undefined };
 
 // "Bearer good-<clerkId>" -> token for that Clerk user; "Bearer outage" -> Clerk down; anything else -> invalid/missing.
 const verifier: McpTokenVerifier = async (auth) => {

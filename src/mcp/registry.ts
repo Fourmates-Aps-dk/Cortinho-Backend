@@ -54,9 +54,17 @@ export function defineTool<S extends z.ZodObject<any>>(def: {
 /** Write-level tools (write or delete) get the durable started/finished audit; the rest are best effort. */
 export const isWriteLevel = (p: ToolPolicy) => p.permissions.some((x) => x === "write" || x === "delete");
 
-/** Handlers may put `targetIds` in `data`; runTool moves it into the audit row and strips it from the response. */
+/**
+ * Summary plus the JSON as text (MCP spec SHOULD, for clients that ignore structuredContent).
+ * Handlers may put `targetIds` in `data`; it never reaches the text, and runTool moves it from structuredContent
+ * into the audit row.
+ */
 export function ok(data: Record<string, unknown>, summary: string): ToolResult {
-  return { content: [{ type: "text", text: summary }], structuredContent: data };
+  const { targetIds: _audit, ...visible } = data;
+  return {
+    content: [{ type: "text", text: summary }, { type: "text", text: JSON.stringify(visible) }],
+    structuredContent: data,
+  };
 }
 
 export function toolError(message: string, code: string): ToolResult {

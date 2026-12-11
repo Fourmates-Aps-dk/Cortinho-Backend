@@ -1,8 +1,9 @@
 import dotenv from "dotenv";
 import { z } from "zod";
 
-// Load .env at module init time (before env vars are read)
-dotenv.config();
+// Load .env at module init time (before env vars are read). Not under NODE_ENV=test: integration tests get only
+// .env.test (via --env-file), so real secrets in .env can never reach a test run.
+if (process.env.NODE_ENV !== "test") dotenv.config();
 
 const envSchema = z.object({
   NODE_ENV:            z.enum(["development", "production", "test"]).default("development"),

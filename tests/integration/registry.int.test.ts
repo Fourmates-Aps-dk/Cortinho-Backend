@@ -14,9 +14,7 @@ import { McpAuthError, type McpTokenVerifier } from "../../src/mcp/types.js";
 import { closeDb, ctxFor, makeUser, resetDb, startApp, withEnv } from "./helpers.js";
 
 const CLIENT = "client_x";
-const ON = { MCP_ENABLED: true, MCP_RESOURCE_URL: "https://api.example.test/mcp", MCP_ALLOWED_USERS: undefined,
-  // describeClient would otherwise call the real Clerk API with a key from .env for new grants
-  CLERK_SECRET_KEY: undefined };
+const ON = { MCP_ENABLED: true, MCP_RESOURCE_URL: "https://api.example.test/mcp", MCP_ALLOWED_USERS: undefined };
 
 // "Bearer good-<clerkId>" -> fresh token; "Bearer old-<clerkId>" -> token issued in 1970 (before any revoke).
 const verifier: McpTokenVerifier = async (auth) => {
@@ -145,6 +143,8 @@ test("successful call strips targetIds into the audit row", async () => {
   const r = await runTool(findTool("test_echo"), ctx, { n: 3 });
   assert.equal(r.isError, undefined);
   assert.deepEqual(r.structuredContent, { n: 3 });
+  assert.deepEqual(r.content, [{ type: "text", text: "n is 3" }, { type: "text", text: '{"n":3}' }]);
+  assert.doesNotMatch(JSON.stringify(r), /cardId/);
   const [row] = await auditRowsSoon(ctx.requestId);
   assert.equal(row.outcome, "ok");
   assert.deepEqual(row.targetIds, { cardId: 3 });
@@ -196,7 +196,7 @@ test("end-to-end over HTTP", async () => {
 
       const r = await client.callTool({ name: "test_echo", arguments: { n: 2 } });
       assert.deepEqual(r.structuredContent, { n: 2 });
-      assert.deepEqual(r.content, [{ type: "text", text: "n is 2" }]);
+      assert.deepEqual(r.content, [{ type: "text", text: "n is 2" }, { type: "text", text: '{"n":2}' }]);
       await client.close();
 
       // stateless: no standalone SSE stream
