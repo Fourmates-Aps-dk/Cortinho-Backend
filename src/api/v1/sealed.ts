@@ -6,7 +6,7 @@ import { sendSuccess, sendError } from "../../utils/response.js";
 import { ErrorCode } from "../../types/api.js";
 import {
   listSealed, getSealed, createSealed, updateSealed,
-  softDeleteSealed, getSealedPriceHistory,
+  softDeleteSealed, getSealedPriceHistory, logSealedPrice,
   createSealedSchema, updateSealedSchema, listSealedSchema,
 } from "../../services/sealedService.js";
 
@@ -58,21 +58,9 @@ router.post("/:id/price-history",
   validate(idParamSchema, "params"),
   validate(logPriceSchema),
   asyncHandler(async (req, res) => {
-    const { id } = req.params as any;
-    const product = await getSealed(req.dbUserId!, id);
-    if (!product) return sendError(res, 404, ErrorCode.NOT_FOUND, "Sealed product not found", req.requestId);
-
-    const { db } = await import("../../../db.js");
-    const { sealedPriceHistory, sealedProducts } = await import("../../../drizzle/schema.js");
-    const { eq } = await import("drizzle-orm");
-
-    const [entry] = await db.insert(sealedPriceHistory)
-      .values({ sealedProductId: id, value: String(req.body.value), source: req.body.source, note: req.body.note })
-      .returning();
-    await db.update(sealedProducts)
-      .set({ currentValue: String(req.body.value), updatedAt: new Date() })
-      .where(eq(sealedProducts.id, id));
-
+    const { value, source, note } = req.body;
+    const entry = await logSealedPrice(req.dbUserId!, (req.params as any).id, value, source, note);
+    if (!entry) return sendError(res, 404, ErrorCode.NOT_FOUND, "Sealed product not found", req.requestId);
     sendSuccess(res, entry, 201, req.requestId);
   })
 );

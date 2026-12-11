@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { eq, sql } from "drizzle-orm";
 import { db } from "../../db.js";
-import { cards, mcpGrants, users, type NewCard } from "../../drizzle/schema.js";
+import { cards, mcpGrants, sealedProducts, users, type NewCard } from "../../drizzle/schema.js";
 import { env, type Env } from "../../src/config/env.js";
 import { createApp } from "../../src/app.js";
 import type { CreateCardInput } from "../../src/services/cardService.js";
@@ -59,6 +59,18 @@ export async function makeCard(
     .insert(cards)
     .values({ name: "Test Card", ...overrides, userId } as NewCard)
     .returning({ id: cards.id });
+  return row;
+}
+
+export async function makeSealed(
+  userId: number,
+  overrides: Partial<typeof sealedProducts.$inferInsert> = {},
+): Promise<{ id: number }> {
+  assertLocalDb();
+  const [row] = await db
+    .insert(sealedProducts)
+    .values({ name: "Test Box", ...overrides, userId })
+    .returning({ id: sealedProducts.id });
   return row;
 }
 

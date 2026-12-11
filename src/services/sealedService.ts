@@ -112,3 +112,24 @@ export async function getSealedPriceHistory(userId: number, id: number) {
     orderBy: desc(sealedPriceHistory.recordedAt),
   });
 }
+
+export type SealedPriceSource = "manual" | "pricecharting" | "import";
+
+/** Logs a price point and sets currentValue atomically; null (nothing written) when the product isn't the user's. */
+export async function logSealedPrice(
+  userId: number, sealedId: number, value: number, source: SealedPriceSource, note?: string,
+) {
+  return db.transaction(async (tx) => {
+    const [owned] = await tx.select({ id: sealedProducts.id }).from(sealedProducts)
+      .where(and(eq(sealedProducts.id, sealedId), eq(sealedProducts.userId, userId), isNull(sealedProducts.deletedAt)));
+    if (!owned) return null;
+
+    const [entry] = await tx.insert(sealedPriceHistory)
+      .values({ sealedProductId: sealedId, value: String(value), source, note })
+      .returning();
+    await tx.update(sealedProducts)
+      .set({ currentValue: String(value), updatedAt: new Date() })
+      .where(eq(sealedProducts.id, sealedId));
+    return entry;
+  });
+}
